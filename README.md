@@ -1,65 +1,91 @@
-# Anime přehrávač
+# AnimeStremerV2
 
-Webová aplikace pro vlastní knihovnu videí: správa titulů a epizod, přehrávání v prohlížeči s titulky a pamatování rozkoukané pozice.
+**Your own anime library in the browser.** A self-hosted web app built with ASP.NET Core that turns folders on a Synology NAS into a catalogue of series, plays them with styled subtitles and remembers where you stopped.
 
-**Technologie:** ASP.NET Core (.NET 10), Entity Framework Core, ASP.NET Core Identity, SQLite nebo SQL Server, Docker
+🇨🇿 [Česká verze](README.cs.md)
 
-## Co umí
+## How it works
 
-- katalog titulů s kategoriemi, zemí původu, věkovým hodnocením a vyhledáváním
-- sezóny a epizody, nahrávání velkých videí po částech
-- import stávající knihovny ze složek na NASu bez kopírování souborů
-- přehrávač s titulky ve více jazycích a uložením rozkoukané pozice
-- účty a role: správce, tvůrce obsahu, tvůrce titulků, uživatel
+1. **Mount your anime folder.** The container sees it read-only, your files are never changed.
+2. **Click "Anime mám zde, importovat"** in the library page. Every subfolder becomes a series.
+3. **Seasons and episodes are read from the names** (`1s`, `S2`, `Season 2`, `S02E05`), so `Overlord 1s` and `Overlord 2s` end up in one series.
+4. **The rest happens in the background.** Covers, episode thumbnails and subtitles appear one after another, and new files are picked up every hour.
+5. **Play.** The episode you open jumps to the front of the queue, so its subtitles are prepared first.
 
-## Instalace na Synology NAS
+## Features
 
-Potřebujete balíček **Container Manager** (DSM 7.2 a novější).
+- Catalogue with categories, country of origin, age rating and search
+- Import of an existing library without copying files, with visible progress
+- Subtitles and fonts extracted from MKV files, external `.ass` and `.ssa` files attached automatically
+- Subtitle menu with languages and track names; the last used language is turned on automatically
+- Saved playback position for every user
+- Series covers from the folder or from AniList, episode thumbnails taken from the video
+- Conversion to MP4 for videos the browser cannot play; the original stays untouched
+- Chunked upload of large videos
+- Roles: administrator, content creator, subtitle creator, user
 
-1. Vytvořte složku, například `/volume1/docker/animeplayer`, a nahrajte do ní `docker-compose.yml` a `.env.example`. Samotný přehrávač si NAS stáhne jako hotový obraz.
-2. Vytvořte v ní složky `data` (databáze) a `media` (nahraná videa).
-3. Zkopírujte `.env.example` jako `.env` a vyplňte e-mail a heslo správce. `PUID` a `PGID` nastavte podle uživatele, kterému složky patří. Do `LIBRARY_PATH` zadejte složku s anime nebo složku nad ní; pokud ji nemáte, vytvořte prázdnou složku `library`.
-4. V Container Manageru zvolte **Projekt → Vytvořit**, vyberte složku a použijte připravený `docker-compose.yml`.
-5. Otevřete `http://adresa-nasu:8085` a přihlaste se.
+## Tech
 
-Účet správce se vytvoří jen při prvním spuštění. Role dalším uživatelům přidělíte v nabídce **Creator → Users**.
+| Area | Choice |
+| --- | --- |
+| Framework | ASP.NET Core MVC (.NET 10), C# |
+| Data | Entity Framework Core with SQLite (Docker, NAS) or SQL Server (development) |
+| Accounts | ASP.NET Core Identity with roles |
+| Background work | `BackgroundService` with prioritized `Channel` queues |
+| Video and subtitles | ffmpeg on the server, libass compiled to WebAssembly in the browser |
+| Covers | AniList GraphQL API |
+| Deployment | Docker image built, tested and published by GitHub Actions |
 
-V nabídce **Creator → Library** otevřete složku, ve které máte jednotlivé série, a klikněte na **Anime mám zde, importovat**. Z každé podsložky vznikne série. Sezóna se pozná z názvu složky nebo souboru (`1s`, `S2`, `Season 2`, `2. série`, `S02E05`), takže i složky `Overlord 1s` a `Overlord 2s` se spojí do jedné série. Nové díly se přidávají samy jednou za hodinu, smazané se automaticky nevracejí. Titulky `.ass` a `.ssa` se stejným názvem, jako má video, se připojí automaticky.
+## Project structure
 
-Obal série se vezme ze souboru `poster`, `cover` nebo `folder` ve složce s videem. Když tam není, stáhne se podle názvu z databáze AniList, které se přitom pošle jen název série. Vypnete to proměnnou `Library__DownloadCovers: "false"`. Náhledy dílů se vytvářejí z videa na pozadí. Vlastní obrázek série můžete nahrát v její úpravě.
+```
+├── Controllers/          catalogue, episodes, library, users
+├── Services/
+│   ├── LibraryService.cs   folder scan, season and episode detection, import
+│   ├── LibraryWatcher.cs   hourly scan and import progress
+│   ├── MediaProcessor.cs   ffmpeg queues: subtitles, fonts, conversion
+│   ├── ArtworkService.cs   covers and episode thumbnails
+│   └── MediaStorage.cs     file paths and upload validation
+├── ViewComponents/       reusable page parts
+├── Views/                Razor pages and the video player
+├── DbContextFile/        EF Core contexts (SQL Server, SQLite)
+├── Migrations/           migrations for both databases
+└── .github/              Docker build and end-to-end media test
+```
 
-Textové titulky a písma uložené uvnitř MKV se po importu vytáhnou na pozadí. U velké knihovny to chvíli trvá, protože se musí přečíst celé soubory. Obrázkové titulky (PGS, VobSub) podporované nejsou.
+## Install on a Synology NAS
 
-Když prohlížeč video nepřehraje, použijte u epizody tlačítko **Nefunguje? Zkusit převést**. Vytvoří se kopie v MP4 ve složce `media`, původní soubor zůstane beze změny. Video v běžném H.264 se jen přebalí, jiné formáty se převádějí a na NASu to může trvat i déle než samotný díl.
+Requires DSM 7.2 or newer with **Container Manager**.
 
-Videa se bez přihlášení nepřehrají, registrace je ale otevřená každému, kdo se na adresu dostane. Aplikaci proto nechte v domácí síti nebo za VPN. Když ji dáte za reverzní proxy Synology s HTTPS, nastavte `REVERSE_PROXY=true`.
+1. Create a folder, e.g. `/volume1/docker/animeplayer`, with subfolders `data` and `media`.
+2. Copy `docker-compose.yml` and `.env.example` into it, rename the latter to `.env` and fill in the administrator account and `LIBRARY_PATH`.
+3. In Container Manager choose **Project → Create**, select the folder and use the existing `docker-compose.yml`.
+4. Open `http://nas-address:8085` and sign in.
 
-Zálohujte složky `data` a `media`.
+To update, stop the project and choose **Action → Build**. The newest image is downloaded; the database and media stay.
 
-### Aktualizace
+## Build and run
 
-V Container Manageru projekt zastavte a zvolte **Akce → Sestavit**. Stáhne se nejnovější obraz, databáze a nahraná videa zůstanou. K určité verzi se vrátíte tak, že v `docker-compose.yml` nahradíte `latest` jejím číslem, například `1.5.1`.
-
-Obraz sestavuje GitHub Actions po každé změně větve `master` a po přidání značky `v*`. Vlastní obraz z upraveného kódu vytvoříte příkazem `docker build -t animeplayer .`, v `docker-compose.yml` pak místo `image` a `pull_policy` použijte `image: animeplayer` a `build: .`.
-
-## Spuštění pro vývoj
-
-Ve výchozím nastavení aplikace používá SQL Server LocalDB:
-
-```powershell
+```
 dotnet tool restore
 dotnet ef database update --context AnimeDbContext
 dotnet run
 ```
 
-Se SQLite se databáze vytvoří sama:
+This uses SQL Server LocalDB. For SQLite set `Database__Provider=Sqlite` and `ConnectionStrings__DefaultConnection="Data Source=anime.db"`; the database is then created on first start.
 
-```powershell
-$env:Database__Provider = "Sqlite"
-$env:ConnectionStrings__DefaultConnection = "Data Source=anime.db"
-dotnet run
-```
+## Tests
 
-## Licence
+GitHub Actions builds the Docker image and runs [media-test.sh](.github/media-test.sh) against it: it generates an MKV file, imports it and checks subtitle and font extraction, the thumbnail and the conversion with real ffmpeg.
 
-This is a demo project. All rights are reserved by the creator. It is illegal to share or use any part of this project without explicit written permission.
+## Known limitations
+
+- The user interface is partly Czech and partly English.
+- Image-based subtitles (PGS, VobSub) are not supported.
+- Extracting subtitles reads the whole video file, so the first preparation takes a while on a slow disk.
+- Conversion runs on the CPU and can take longer than the episode itself on a NAS.
+- Anyone who can reach the address can register. Keep the app in your home network or behind a VPN.
+
+## License
+
+No license has been chosen, all rights reserved. Please ask before using or sharing any part of the project.
