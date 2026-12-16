@@ -1,7 +1,8 @@
 services:
   animeplayer:
-    build: .
-    image: animeplayer
+    image: ghcr.io/josefprajmon/animeplayer:latest
+    # Při každém sestavení projektu se stáhne nejnovější verze
+    pull_policy: always
     container_name: animeplayer
     restart: unless-stopped
     # Uživatel NASu, kterému patří složky níže (zjistíte příkazem "id" přes SSH)

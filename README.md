@@ -16,7 +16,7 @@ Webová aplikace pro vlastní knihovnu videí: správa titulů a epizod, přehr�
 
 Potřebujete balíček **Container Manager** (DSM 7.2 a novější).
 
-1. Nahrajte obsah repozitáře do složky, například `/volume1/docker/animeplayer`.
+1. Vytvořte složku, například `/volume1/docker/animeplayer`, a nahrajte do ní `docker-compose.yml` a `.env.example`. Samotný přehrávač si NAS stáhne jako hotový obraz.
 2. Vytvořte v ní složky `data` (databáze) a `media` (nahraná videa).
 3. Zkopírujte `.env.example` jako `.env` a vyplňte e-mail a heslo správce. `PUID` a `PGID` nastavte podle uživatele, kterému složky patří. Do `LIBRARY_PATH` zadejte složku s anime nebo složku nad ní; pokud ji nemáte, vytvořte prázdnou složku `library`.
 4. V Container Manageru zvolte **Projekt → Vytvořit**, vyberte složku a použijte připravený `docker-compose.yml`.
@@ -35,6 +35,12 @@ Když prohlížeč video nepřehraje, použijte u epizody tlačítko **Nefunguje
 Videa se bez přihlášení nepřehrají, registrace je ale otevřená každému, kdo se na adresu dostane. Aplikaci proto nechte v domácí síti nebo za VPN. Když ji dáte za reverzní proxy Synology s HTTPS, nastavte `REVERSE_PROXY=true`.
 
 Zálohujte složky `data` a `media`.
+
+### Aktualizace
+
+V Container Manageru projekt zastavte a zvolte **Akce → Sestavit**. Stáhne se nejnovější obraz, databáze a nahraná videa zůstanou. K určité verzi se vrátíte tak, že v `docker-compose.yml` nahradíte `latest` jejím číslem, například `1.5.1`.
+
+Obraz sestavuje GitHub Actions po každé změně větve `master` a po přidání značky `v*`. Vlastní obraz z upraveného kódu vytvoříte příkazem `docker build -t animeplayer .`, v `docker-compose.yml` pak místo `image` a `pull_policy` použijte `image: animeplayer` a `build: .`.
 
 ## Spuštění pro vývoj
 

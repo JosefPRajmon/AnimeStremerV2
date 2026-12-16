@@ -6,6 +6,7 @@ COPY . .
 RUN dotnet publish AnimePlayerV2.csproj -c Release -o /app --no-restore
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
+LABEL org.opencontainers.image.source=https://github.com/JosefPRajmon/AnimeStremerV2
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 COPY --from=build /app .
