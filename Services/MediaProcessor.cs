@@ -45,6 +45,7 @@ namespace AnimePlayerV2.Services
 
         protected override async Task ExecuteAsync( CancellationToken stoppingToken )
         {
+            await QueueUnfinishedAsync( stoppingToken );
             await foreach( Job job in _queue.Reader.ReadAllAsync( stoppingToken ) )
             {
                 try
@@ -65,6 +66,33 @@ namespace AnimePlayerV2.Services
                     }
                 }
             }
+        }
+
+        /// <summary>The queue is kept in memory, so after a restart it is rebuilt from episodes without a marker.</summary>
+        private async Task QueueUnfinishedAsync( CancellationToken token )
+        {
+            try
+            {
+                await using AsyncServiceScope scope = scopes.CreateAsyncScope();
+                var context = scope.ServiceProvider.GetRequiredService<AnimeDbContext>();
+                List<int> ids = await context.Episodes.Where( e => e.VideoPath != null ).Select( e => e.Id ).ToListAsync( token );
+                ids.Where( id => !File.Exists( storage.GetProcessedMarkerPath( id ) ) ).ToList().ForEach( QueueSubtitles );
+            }
+            catch( Exception ex ) when( !token.IsCancellationRequested )
+            {
+                logger.LogWarning( ex, "Unfinished episodes could not be loaded." );
+            }
+        }
+
+        /// <summary>Saves a frame from the first third of the video. Returns false when no frame was produced.</summary>
+        public async Task<bool> CreateThumbnailAsync( string source, string target, CancellationToken token )
+        {
+            string output = await RunAsync( "ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", source], null, token );
+            double duration = double.TryParse( output.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds ) ? seconds : 0;
+            Directory.CreateDirectory( Path.GetDirectoryName( target )! );
+            await RunAsync( "ffmpeg", ["-v", "error", "-nostdin", "-y", "-ss", ( duration * 0.3 ).ToString( "0.###", CultureInfo.InvariantCulture ), "-i", source,
+                "-map", "0:V:0", "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4", target], null, token );
+            return File.Exists( target );
         }
 
         private async Task ProcessAsync( Job job, CancellationToken token )
@@ -94,6 +122,9 @@ namespace AnimePlayerV2.Services
             try
             {
                 await ExtractSubtitlesAsync( context, episode, source, streams, token );
+                string marker = storage.GetProcessedMarkerPath( episode.Id );
+                Directory.CreateDirectory( Path.GetDirectoryName( marker )! );
+                await File.WriteAllTextAsync( marker, "", token );
             }
             catch( Exception ex ) when( job.Convert && ex is not OperationCanceledException )
             {

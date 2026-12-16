@@ -31,6 +31,9 @@ for _ in $(seq 20); do request "$url/allSsubtitles?id=1" | grep -q '"cs"' && bre
 request "$url/subtitles?id=1" | grep -q Ahoj
 request "$url/subtitleFonts?id=1" | grep -q ttf
 
+for _ in $(seq 30); do request "$url/Anime/Details/1" | grep -q "anime/1/thumb.jpg" && break; sleep 1; done
+request -o "$work/thumb.jpg" "$url/anime/1/thumb.jpg"
+
 request -o /dev/null -X POST -H "RequestVerificationToken: $(token /Anime/Details/1)" "$url/Episode/Convert/1"
 for _ in $(seq 60); do request "$url/Episode/ConvertStatus/1" | grep -qE 'done|failed' && break; sleep 1; done
 request "$url/Episode/ConvertStatus/1" | grep -q done

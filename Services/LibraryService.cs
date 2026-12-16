@@ -22,7 +22,7 @@ namespace AnimePlayerV2.Services
     /// <summary>
     /// Imports an existing video library (one folder = one series). The files stay where they are and are never modified.
     /// </summary>
-    public partial class LibraryService( AnimeDbContext context, MediaStorage storage, MediaProcessor processor )
+    public partial class LibraryService( AnimeDbContext context, MediaStorage storage, MediaProcessor processor, ArtworkService artwork )
     {
         /// <summary>Represents videos placed directly in the chosen folder.</summary>
         public const string LooseFiles = ".";
@@ -144,6 +144,7 @@ namespace AnimePlayerV2.Services
                 settings.Processed.UnionWith( added.Select( e => e.VideoPath![MediaStorage.LibraryPrefix.Length..] ) );
                 SaveSettings( settings );
                 added.ForEach( e => processor.QueueSubtitles( e.Id ) );
+                artwork.Wake();
             }
             return added.Count;
         }
@@ -238,6 +239,21 @@ namespace AnimePlayerV2.Services
             return match.Success ? Array.IndexOf( RomanNumbers, match.Groups[1].Value ) + 1 : null;
         }
 
+        /// <summary>Series title from a file name, for example "[Group] Show S2 - 05 [1080p].mkv" is "Show".</summary>
+        public static string GetTitle( string path )
+        {
+            string name = Quality().Replace( Clean( Path.GetFileNameWithoutExtension( MediaStorage.GetFileName( path ) ) ), " " );
+            foreach( Regex regex in new[] { SeasonAndEpisode(), TitleEnd(), Season(), RomanSeason() } )
+            {
+                Match match = regex.Match( name );
+                if( match.Success )
+                {
+                    name = name[..match.Index];
+                }
+            }
+            return Spaces().Replace( name.Replace( '.', ' ' ), " " ).Trim( ' ', '-', ',' );
+        }
+
         private static string Clean( string name ) => Tags().Replace( name, " " ).Replace( '_', ' ' ).Trim();
 
         private List<string> FindVideos( string root, string folder ) =>
@@ -282,6 +298,9 @@ namespace AnimePlayerV2.Services
         // "Overlord II - 02"; samotné I a V by se pletlo s názvy
         [GeneratedRegex( @"(?<=\w )(II|III|IV|VI)(?= *(?:-|$))" )]
         private static partial Regex RomanSeason();
+
+        [GeneratedRegex( @"[ ._]-[ ._]*\d{1,4}(?:v\d)?\b|\b(?:E|ep|episode|epizoda|d[ií]l)[ ._-]*\d{1,4}\b|[ ._]\d{1,4}(?:v\d)?[ ._-]*$", RegexOptions.IgnoreCase )]
+        private static partial Regex TitleEnd();
 
         [GeneratedRegex( @" {2,}" )]
         private static partial Regex Spaces();

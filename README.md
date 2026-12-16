@@ -26,6 +26,8 @@ Potřebujete balíček **Container Manager** (DSM 7.2 a novější).
 
 V nabídce **Creator → Library** otevřete složku, ve které máte jednotlivé série, a klikněte na **Anime mám zde, importovat**. Z každé podsložky vznikne série. Sezóna se pozná z názvu složky nebo souboru (`1s`, `S2`, `Season 2`, `2. série`, `S02E05`), takže i složky `Overlord 1s` a `Overlord 2s` se spojí do jedné série. Nové díly se přidávají samy jednou za hodinu, smazané se automaticky nevracejí. Titulky `.ass` a `.ssa` se stejným názvem, jako má video, se připojí automaticky.
 
+Obal série se vezme ze souboru `poster`, `cover` nebo `folder` ve složce s videem. Když tam není, stáhne se podle názvu z databáze AniList, které se přitom pošle jen název série. Vypnete to proměnnou `Library__DownloadCovers: "false"`. Náhledy dílů se vytvářejí z videa na pozadí. Vlastní obrázek série můžete nahrát v její úpravě.
+
 Textové titulky a písma uložené uvnitř MKV se po importu vytáhnou na pozadí. U velké knihovny to chvíli trvá, protože se musí přečíst celé soubory. Obrázkové titulky (PGS, VobSub) podporované nejsou.
 
 Když prohlížeč video nepřehraje, použijte u epizody tlačítko **Nefunguje? Zkusit převést**. Vytvoří se kopie v MP4 ve složce `media`, původní soubor zůstane beze změny. Video v běžném H.264 se jen přebalí, jiné formáty se převádějí a na NASu to může trvat i déle než samotný díl.

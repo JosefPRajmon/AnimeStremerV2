@@ -12,14 +12,16 @@ namespace AnimePlayerV2.Services
         private readonly AnimeDbContext _context;
         private readonly MediaStorage _storage;
         private readonly MediaProcessor _processor;
+        private readonly ArtworkService _artwork;
         public AnimeService _animeService { get; set; }
 
-        public EpisodeService( AnimeDbContext context, MediaStorage storage, AnimeService animeService, MediaProcessor processor )
+        public EpisodeService( AnimeDbContext context, MediaStorage storage, AnimeService animeService, MediaProcessor processor, ArtworkService artwork )
         {
 
             _context = context;
             _storage = storage;
             _processor = processor;
+            _artwork = artwork;
 
             _animeService = animeService;
         }
@@ -113,6 +115,7 @@ namespace AnimePlayerV2.Services
             if( fileType == "video" )
             {
                 _storage.DeleteGenerated( episode.Id );
+                episode.EpisodeIcon = null;
                 await _context.Entry( episode ).Collection( e => e.Subtitles ).LoadAsync();
                 episode.Subtitles.RemoveAll( s => s.Path.StartsWith( "embedded_" ) );
                 // Ukládá se jen název, aby šla složka s médii přesunout
@@ -143,6 +146,7 @@ namespace AnimePlayerV2.Services
             if( fileType == "video" )
             {
                 _processor.QueueSubtitles( episode.Id );
+                _artwork.Wake();
             }
             return fileType;
         }

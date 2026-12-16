@@ -34,6 +34,8 @@ namespace AnimePlayerV2.Services
         /// <summary>Marks stored paths that point into the read-only library instead of the upload folder.</summary>
         public const string LibraryPrefix = "library:";
 
+        public const string ThumbnailName = "thumb.jpg";
+
         public MediaStorage( IConfiguration configuration, IWebHostEnvironment environment )
         {
             string? configured = configuration["Media:RootPath"];
@@ -53,6 +55,8 @@ namespace AnimePlayerV2.Services
         public string? LibraryPath { get; }
 
         public static bool IsVideo( string path ) => VideoExtensions.Contains( Path.GetExtension( path ) );
+
+        public static bool IsImage( string path ) => ImageTypes.ContainsKey( Path.GetExtension( path ) );
 
         /// <summary>The player renders subtitles with libass, which reads only these formats.</summary>
         public static bool IsPlayableSubtitle( string path ) => Path.GetExtension( path ).ToLowerInvariant() is ".ass" or ".ssa";
@@ -77,6 +81,11 @@ namespace AnimePlayerV2.Services
 
         public string GetFontsPath( int episodeId ) => Path.Combine( RootPath, episodeId.ToString(), "fonts" );
 
+        public string GetThumbnailPath( int episodeId ) => Path.Combine( RootPath, episodeId.ToString(), ThumbnailName );
+
+        /// <summary>Marks episodes whose embedded subtitles were already extracted.</summary>
+        public string GetProcessedMarkerPath( int episodeId ) => Path.Combine( RootPath, episodeId.ToString(), ".processed" );
+
         /// <summary>Removes files generated from the video. Originals are kept.</summary>
         public void DeleteGenerated( int episodeId )
         {
@@ -85,6 +94,13 @@ namespace AnimePlayerV2.Services
                 if( Directory.Exists( directory ) )
                 {
                     Directory.Delete( directory, true );
+                }
+            }
+            foreach( string file in new[] { GetThumbnailPath( episodeId ), GetProcessedMarkerPath( episodeId ) } )
+            {
+                if( File.Exists( file ) )
+                {
+                    File.Delete( file );
                 }
             }
         }
