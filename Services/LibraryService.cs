@@ -128,6 +128,8 @@ namespace AnimePlayerV2.Services
                 // Každá série se ukládá zvlášť, aby se objevila hned a přerušený import nezačínal od začátku
                 settings.Processed.UnionWith( videos );
                 SaveSettings( settings );
+                // Po smazání databáze se čísla dílů opakují, převedené video by patřilo jinému dílu
+                added.ForEach( e => storage.DeleteGenerated( e.Id ) );
                 added.ForEach( e => processor.QueueSubtitles( e.Id ) );
                 artwork.Wake();
                 count += added.Count;
@@ -224,6 +226,17 @@ namespace AnimePlayerV2.Services
             }
             match = RomanSeason().Match( text );
             return match.Success ? Array.IndexOf( RomanNumbers, match.Groups[1].Value ) + 1 : null;
+        }
+
+        /// <summary>Episode name without release tags; names entered by the user stay as they are.</summary>
+        public static string GetDisplayName( AnimeEpisodeModel episode )
+        {
+            if( episode.VideoPath?.StartsWith( MediaStorage.LibraryPrefix ) != true || Path.GetFileNameWithoutExtension( MediaStorage.GetFileName( episode.VideoPath ) ) != episode.Name )
+            {
+                return episode.Name;
+            }
+            string name = Spaces().Replace( Clean( episode.Name ), " " ).Trim( ' ', '-', '.' );
+            return name.Any( char.IsLetter ) ? name : $"Díl {episode.EpisodeNumber}";
         }
 
         /// <summary>Series title from a file name, for example "[Group] Show S2 - 05 [1080p].mkv" is "Show".</summary>

@@ -122,6 +122,41 @@ body{
     transition: background-color 0.3s;
 }
 
+.episode-card {
+    display: flex;
+    flex-direction: column;
+}
+
+.episode-card .episode-item {
+    flex: 1;
+}
+
+.episode-image {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+    border-radius: 6px;
+    margin-bottom: 8px;
+}
+
+.episode-placeholder {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background-color: #f1e6f6;
+    color: #8a2be2;
+    font-size: 2rem;
+}
+
+.episode-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 10px;
+}
+
 .episode-item:hover {
     background-color: #ffb4da;
 }

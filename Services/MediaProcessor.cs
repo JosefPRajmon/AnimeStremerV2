@@ -23,6 +23,10 @@ namespace AnimePlayerV2.Services
         private static readonly HashSet<string> TextSubtitles = new() { "ass", "ssa", "subrip", "srt", "webvtt", "mov_text", "text" };
 
         private readonly Channel<Job> _queue = Channel.CreateUnbounded<Job>();
+        // Převod si vyžádal člověk, nesmí čekat na titulky celé knihovny
+        private readonly Channel<Job> _conversionQueue = Channel.CreateUnbounded<Job>();
+        // Čtení velkých souborů po jednom, jinak disk NASu nestíhá obsluhovat stránky a přehrávání
+        private readonly SemaphoreSlim _disk = new( 1, 1 );
         private readonly ConcurrentDictionary<int, MediaJobStatus> _conversions = new();
         private volatile bool _working;
 
@@ -38,7 +42,7 @@ namespace AnimePlayerV2.Services
             MediaJobStatus current = _conversions.AddOrUpdate( episodeId, waiting, ( _, old ) => old.State is "waiting" or "running" ? old : waiting );
             if( ReferenceEquals( current, waiting ) )
             {
-                _queue.Writer.TryWrite( new Job( episodeId, true ) );
+                _conversionQueue.Writer.TryWrite( new Job( episodeId, true ) );
             }
         }
 
@@ -50,9 +54,17 @@ namespace AnimePlayerV2.Services
         protected override async Task ExecuteAsync( CancellationToken stoppingToken )
         {
             await QueueUnfinishedAsync( stoppingToken );
-            await foreach( Job job in _queue.Reader.ReadAllAsync( stoppingToken ) )
+            await Task.WhenAll( RunQueueAsync( _queue, stoppingToken ), RunQueueAsync( _conversionQueue, stoppingToken ) );
+        }
+
+        private async Task RunQueueAsync( Channel<Job> queue, CancellationToken stoppingToken )
+        {
+            await foreach( Job job in queue.Reader.ReadAllAsync( stoppingToken ) )
             {
-                _working = true;
+                if( !job.Convert )
+                {
+                    _working = true;
+                }
                 try
                 {
                     await ProcessAsync( job, stoppingToken );
@@ -70,7 +82,10 @@ namespace AnimePlayerV2.Services
                         _conversions[job.EpisodeId] = new MediaJobStatus( "failed", 0, message );
                     }
                 }
-                _working = false;
+                if( !job.Convert )
+                {
+                    _working = false;
+                }
             }
         }
 
@@ -93,6 +108,19 @@ namespace AnimePlayerV2.Services
         /// <summary>Saves a frame from the first third of the video. Returns false when no frame was produced.</summary>
         public async Task<bool> CreateThumbnailAsync( string source, string target, CancellationToken token )
         {
+            await _disk.WaitAsync( token );
+            try
+            {
+                return await SaveFrameAsync( source, target, token );
+            }
+            finally
+            {
+                _disk.Release();
+            }
+        }
+
+        private async Task<bool> SaveFrameAsync( string source, string target, CancellationToken token )
+        {
             string output = await RunAsync( "ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", source], null, token );
             double duration = double.TryParse( output.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds ) ? seconds : 0;
             Directory.CreateDirectory( Path.GetDirectoryName( target )! );
@@ -102,6 +130,27 @@ namespace AnimePlayerV2.Services
         }
 
         private async Task ProcessAsync( Job job, CancellationToken token )
+        {
+            bool locked = true;
+            await _disk.WaitAsync( token );
+            try
+            {
+                await ProcessAsync( job, () =>
+                {
+                    _disk.Release();
+                    locked = false;
+                }, token );
+            }
+            finally
+            {
+                if( locked )
+                {
+                    _disk.Release();
+                }
+            }
+        }
+
+        private async Task ProcessAsync( Job job, Action releaseDisk, CancellationToken token )
         {
             await using AsyncServiceScope scope = scopes.CreateAsyncScope();
             var context = scope.ServiceProvider.GetRequiredService<AnimeDbContext>();
@@ -140,6 +189,7 @@ namespace AnimePlayerV2.Services
 
             if( job.Convert )
             {
+                releaseDisk();
                 await ConvertAsync( episode.Id, source, streams, info.RootElement, token );
                 _conversions[job.EpisodeId] = new MediaJobStatus( "done", 100 );
             }
@@ -247,6 +297,7 @@ namespace AnimePlayerV2.Services
             using Process process = Process.Start( start )!;
             try
             {
+                LowerPriority( process );
                 Task<string> errors = process.StandardError.ReadToEndAsync( token );
                 var output = new System.Text.StringBuilder();
                 while( await process.StandardOutput.ReadLineAsync( token ) is string line )
@@ -274,6 +325,19 @@ namespace AnimePlayerV2.Services
                     process.Kill( true );
                 }
                 throw;
+            }
+        }
+
+        // Stránky a přehrávání mají přednost před zpracováním na pozadí
+        private static void LowerPriority( Process process )
+        {
+            try
+            {
+                process.PriorityClass = ProcessPriorityClass.BelowNormal;
+            }
+            catch( Exception ex ) when( ex is InvalidOperationException or Win32Exception )
+            {
+                // Krátký příkaz mohl mezitím skončit
             }
         }
 

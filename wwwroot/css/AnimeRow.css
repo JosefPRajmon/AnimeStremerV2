@@ -15,6 +15,18 @@
     margin-bottom: 10px;
 }
 
+.cover-placeholder {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 6px;
+    background-color: #ffd7e6;
+    font-size: 0.85rem;
+    text-align: center;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+}
+
 .rounded-image {
     border-radius: 10px;
     width: 100px;

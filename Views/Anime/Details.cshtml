@@ -73,30 +73,44 @@
                     {
                         if (user!=null)
                         {
-                            <div id="@(episode.Id)" class="episode-item" onclick="loadVideo(@(episode.Id),@(episode.WatchProgress))">
-                                @if (episode.EpisodeIcon != null)
+                            <div class="episode-card">
+                                <div id="@(episode.Id)" class="episode-item" onclick="loadVideo(@(episode.Id),@(episode.WatchProgress))">
+                                    @if (episode.EpisodeIcon != null)
+                                    {
+                                        <img src="@(ViewData["baseUrl"])@episode.EpisodeIcon" class="episode-image" loading="lazy" alt="" />
+                                    }
+                                    else
+                                    {
+                                        <div class="episode-image episode-placeholder">@episode.EpisodeNumber</div>
+                                    }
+                                    <p class="episode-name" title="@episode.Name">@AnimePlayerV2.Services.LibraryService.GetDisplayName(episode)  (@episode.Season : @episode.EpisodeNumber)</p>
+                                </div>
+                                @if (User.IsInRole("Admin") || User.IsInRole("ContentCreator") || User.IsInRole("SubtitleCreator"))
                                 {
-                                    <img src="@(ViewData["baseUrl"])@episode.EpisodeIcon" style="height:30vh;display: block; margin-left: auto; margin-right: auto;" alt="Anime Icon" />
+                                    <div class="episode-actions">
+                                        <a href="@(ViewData["baseUrl"])Episode/Edit/@(episode.Id)">Edit</a>
+                                        @if (episode.VideoPath != null)
+                                        {
+                                            <button type="button" class="btn btn-link btn-sm" onclick="convertEpisode(@(episode.Id), this)">Nefunguje? Zkusit převést</button>
+                                        }
+                                    </div>
                                 }
-                                <p class="episode-name">@episode.Name  (@episode.Season : @episode.EpisodeNumber)</p>
                             </div>
-                            @if (User.IsInRole("Admin") || User.IsInRole("ContentCreator") || User.IsInRole("SubtitleCreator"))
-                            {
-                                <a href="@(ViewData["baseUrl"])Episode/Edit/@(episode.Id)">Edit  (@episode.Season : @episode.EpisodeNumber)</a>
-                                @if (episode.VideoPath != null)
-                                {
-                                    <button type="button" class="btn btn-secondary btn-sm" onclick="convertEpisode(@(episode.Id), this)">Nefunguje? Zkusit převést</button>
-                                }
-                            }
                         }
                         else
                         {
-                            <div id="@(episode.Id)" class="episode-item" onclick="window.location.href = `@(ViewData["baseUrl"])Identity/Account/Login?ReturnUrl=%2FAnime%2FDetails%2F@(Model.Id)#@(episode.Id)`">
-                                @if (episode.EpisodeIcon != null)
-                                {
-                                    <img src="@(ViewData["baseUrl"])@episode.EpisodeIcon" style="height:30vh;display: block; margin-left: auto; margin-right: auto;" alt="Anime Icon" />
-                                }
-                                <p class="episode-name">@episode.Name  (@episode.Season : @episode.EpisodeNumber)</p>
+                            <div class="episode-card">
+                                <div id="@(episode.Id)" class="episode-item" onclick="window.location.href = `@(ViewData["baseUrl"])Identity/Account/Login?ReturnUrl=%2FAnime%2FDetails%2F@(Model.Id)#@(episode.Id)`">
+                                    @if (episode.EpisodeIcon != null)
+                                    {
+                                        <img src="@(ViewData["baseUrl"])@episode.EpisodeIcon" class="episode-image" loading="lazy" alt="" />
+                                    }
+                                    else
+                                    {
+                                        <div class="episode-image episode-placeholder">@episode.EpisodeNumber</div>
+                                    }
+                                    <p class="episode-name" title="@episode.Name">@AnimePlayerV2.Services.LibraryService.GetDisplayName(episode)  (@episode.Season : @episode.EpisodeNumber)</p>
+                                </div>
                             </div>
                         }
 

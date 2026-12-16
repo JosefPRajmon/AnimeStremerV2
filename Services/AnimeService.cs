@@ -29,16 +29,17 @@ namespace AnimePlayerV2.Services
 
         public async Task<List<AnimeModel>> AddTimeSpendToEpisodesAsync( List<AnimeModel> animes, string userId )
         {
+            // Dva dotazy pro všechny série, samostatný dotaz na každý díl by stránku u velké knihovny výrazně zpomalil
+            List<int> ids = animes.Select( a => a.Id ).ToList();
+            ILookup<int, AnimeEpisodeModel> episodes = ( await _context.Episodes.AsNoTracking().Where( e => ids.Contains( e.AnimeId ) ).ToListAsync() ).ToLookup( e => e.AnimeId );
+            var progress = ( await _context.WatchProgresses.Where( wp => wp.UserId == userId ).Select( wp => new { wp.EpisodeId, wp.Timestamp } ).ToListAsync() )
+                .ToLookup( wp => wp.EpisodeId, wp => wp.Timestamp.TotalSeconds );
             foreach( AnimeModel anime in animes )
             {
-                anime.Episodes = _context.Episodes.Where( episode => episode.AnimeId == anime.Id ).ToList();
-                foreach( var episode in anime.Episodes )
+                anime.Episodes = episodes[anime.Id].ToList();
+                foreach( AnimeEpisodeModel episode in anime.Episodes )
                 {
-                    var progress = await _context.WatchProgresses
-    .Where(wp => wp.UserId == userId && wp.EpisodeId == episode.Id)
-    .Select(wp => wp.Timestamp.TotalSeconds)
-    .FirstOrDefaultAsync();
-                    episode.WatchProgress = progress;
+                    episode.WatchProgress = progress[episode.Id].FirstOrDefault();
                 }
             }
             return animes;

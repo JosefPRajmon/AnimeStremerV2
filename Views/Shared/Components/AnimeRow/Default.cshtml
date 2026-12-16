@@ -8,11 +8,11 @@
                 <a href="@Url.Action("Details", "Anime", new { id = item.Id })">
                     @if (item.IconPath != null)
                     {
-                        <img src="@ViewData["BaseUrl"]@item.IconPath" alt="@item.Name" class="rounded-image" />
+                        <img src="@ViewData["BaseUrl"]@item.IconPath" alt="@item.Name" class="rounded-image" loading="lazy" />
                     }
                     else
                     {
-                        <span>@item.Name</span>
+                        <span class="rounded-image cover-placeholder">@item.Name</span>
                     }
                 </a>
             </div>
