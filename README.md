@@ -18,13 +18,13 @@ Potřebujete balíček **Container Manager** (DSM 7.2 a novější).
 
 1. Nahrajte obsah repozitáře do složky, například `/volume1/docker/animeplayer`.
 2. Vytvořte v ní složky `data` (databáze) a `media` (nahraná videa).
-3. Zkopírujte `.env.example` jako `.env` a vyplňte e-mail a heslo správce. `PUID` a `PGID` nastavte podle uživatele, kterému složky patří. Do `LIBRARY_PATH` zadejte složku s anime, kde každá série má vlastní podsložku; pokud ji nemáte, vytvořte prázdnou složku `library`.
+3. Zkopírujte `.env.example` jako `.env` a vyplňte e-mail a heslo správce. `PUID` a `PGID` nastavte podle uživatele, kterému složky patří. Do `LIBRARY_PATH` zadejte složku s anime nebo složku nad ní; pokud ji nemáte, vytvořte prázdnou složku `library`.
 4. V Container Manageru zvolte **Projekt → Vytvořit**, vyberte složku a použijte připravený `docker-compose.yml`.
 5. Otevřete `http://adresa-nasu:8085` a přihlaste se.
 
 Účet správce se vytvoří jen při prvním spuštění. Role dalším uživatelům přidělíte v nabídce **Creator → Users**.
 
-Série ze složek načtete v nabídce **Creator → Library**. Sezóna a číslo dílu se poznají z názvu souboru. Titulky `.ass` a `.ssa` se stejným názvem, jako má video, se připojí automaticky.
+V nabídce **Creator → Library** otevřete složku, ve které máte jednotlivé série, a klikněte na **Anime mám zde, importovat**. Z každé podsložky vznikne série. Sezóna se pozná z názvu složky nebo souboru (`1s`, `S2`, `Season 2`, `2. série`, `S02E05`), takže i složky `Overlord 1s` a `Overlord 2s` se spojí do jedné série. Nové díly se přidávají samy jednou za hodinu, smazané se automaticky nevracejí. Titulky `.ass` a `.ssa` se stejným názvem, jako má video, se připojí automaticky.
 
 Textové titulky a písma uložené uvnitř MKV se po importu vytáhnou na pozadí. U velké knihovny to chvíli trvá, protože se musí přečíst celé soubory. Obrázkové titulky (PGS, VobSub) podporované nejsou.
 

@@ -1,6 +1,8 @@
 @model List<AnimePlayerV2.Services.LibraryFolder>
 @{
     ViewData["Title"] = "Library";
+    string path = (string)ViewData["Path"]!;
+    string? current = (string?)ViewData["Current"];
 }
 
 <h1>Knihovna</h1>
@@ -10,32 +12,58 @@
 }
 @if (ViewData["Configured"] is not true)
 {
-    <p>Složka s knihovnou není nastavená (Library:RootPath).</p>
-}
-else if (Model.Count == 0)
-{
-    <p>V knihovně nejsou žádné složky s videi, nebo k nim aplikace nemá přístup.</p>
+    <p>Složka s knihovnou není připojená (Library:RootPath).</p>
 }
 else
 {
-    <p>Vyberte složky se sériemi. Soubory zůstanou na svém místě. Opakovaný import přidá jen nové díly.</p>
-    <form asp-action="Import" method="post">
-        <table class="table">
-            <thead>
-                <tr><th></th><th>Složka</th><th>Videa</th><th>Importováno</th></tr>
-            </thead>
-            <tbody>
-                @for (int i = 0; i < Model.Count; i++)
-                {
-                    <tr>
-                        <td><input type="checkbox" id="folder@(i)" name="folders" value="@Model[i].Name" /></td>
-                        <td><label for="folder@(i)">@Model[i].Name</label></td>
-                        <td>@Model[i].VideoCount</td>
-                        <td>@Model[i].ImportedCount</td>
-                    </tr>
-                }
-            </tbody>
-        </table>
-        <button type="submit" class="btn btn-anime">Importovat vybrané</button>
-    </form>
+    <p>
+        Otevřená složka: <strong>/@path</strong>
+        @if (current == path)
+        {
+            <span>(odtud se berou anime)</span>
+        }
+    </p>
+    @if (path != "")
+    {
+        <p><a asp-action="Index" asp-route-path="@("/" + string.Join('/', path.Split('/')[..^1]))">↑ O složku výš</a></p>
+    }
+    @if (Model.Count == 0)
+    {
+        <p>Složka je prázdná, nebo k ní aplikace nemá přístup.</p>
+    }
+    else
+    {
+        <p>Otevřete složku, ve které máte jednotlivé série, a klikněte na tlačítko. Složky, které nechcete, odškrtněte. Soubory zůstanou na svém místě.</p>
+        <form asp-action="Import" method="post">
+            <input type="hidden" name="path" value="@path" />
+            <button type="submit" class="btn btn-anime">Anime mám zde, importovat</button>
+            <table class="table">
+                <thead>
+                    <tr><th></th><th>Složka</th><th>Série</th><th>Videa</th><th>Importováno</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var folder in Model)
+                    {
+                        bool loose = folder.Name == AnimePlayerV2.Services.LibraryService.LooseFiles;
+                        <tr>
+                            <td><input type="checkbox" name="folders" value="@folder.Name" checked="@folder.Selected" aria-label="Importovat @folder.Name" /></td>
+                            <td>
+                                @if (loose)
+                                {
+                                    <span>(soubory přímo zde)</span>
+                                }
+                                else
+                                {
+                                    <a asp-action="Index" asp-route-path="@($"{path}/{folder.Name}")">@folder.Name</a>
+                                }
+                            </td>
+                            <td>@folder.Series</td>
+                            <td>@folder.VideoCount</td>
+                            <td>@folder.ImportedCount</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </form>
+    }
 }

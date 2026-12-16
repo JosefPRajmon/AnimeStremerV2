@@ -29,6 +29,7 @@ builder.Services.AddScoped<EpisodeService>();
 builder.Services.AddScoped<LibraryService>();
 builder.Services.AddSingleton<MediaProcessor>();
 builder.Services.AddHostedService( services => services.GetRequiredService<MediaProcessor>() );
+builder.Services.AddHostedService<LibraryWatcher>();
 
 // Klíče pro přihlašovací cookies musí přežít restart kontejneru
 string? keysPath = builder.Configuration["DataProtection:KeysPath"];

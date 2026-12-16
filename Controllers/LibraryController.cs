@@ -12,22 +12,27 @@ namespace AnimeStreamerV2.Controllers
     [Authorize( Roles = "Admin" )]
     public class LibraryController( LibraryService library, MediaStorage storage, UserManager<ApplicationUser> userManager ) : Controller
     {
-        public async Task<IActionResult> Index()
+        public async Task<IActionResult> Index( string? path )
         {
             ViewData["Configured"] = storage.LibraryPath != null;
-            return View( await library.GetFoldersAsync() );
+            LibrarySettings? settings = library.GetSettings();
+            ViewData["Current"] = settings?.Folder;
+            string root = library.FindFolder( path ?? settings?.Folder ) ?? "";
+            ViewData["Path"] = root;
+            return View( storage.LibraryPath == null ? [] : await library.GetFoldersAsync( root ) );
         }
 
         [HttpPost]
         [ValidateAntiForgeryToken]
-        public async Task<IActionResult> Import( List<string> folders )
+        public async Task<IActionResult> Import( string? path, List<string> folders )
         {
-            int count = 0;
-            foreach( string folder in folders.Distinct() )
+            string? root = library.FindFolder( path );
+            if( root == null )
             {
-                count += await library.ImportAsync( folder, userManager.GetUserId( User )! );
+                return NotFound();
             }
-            TempData["Message"] = $"Přidáno epizod: {count}";
+            int count = await library.SelectAsync( root, folders, userManager.GetUserId( User )! );
+            TempData["Message"] = $"Hotovo, přidáno epizod: {count}. Nové díly se budou přidávat samy.";
             return RedirectToAction( nameof( Index ) );
         }
     }

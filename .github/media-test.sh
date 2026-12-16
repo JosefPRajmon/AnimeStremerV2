@@ -25,7 +25,7 @@ token() { request "$url$1" | grep -o '__RequestVerificationToken[^>]*value="[^"]
 
 request -o /dev/null --data-urlencode "Input.Email=admin@example.test" --data-urlencode "Input.Password=$password" \
   --data-urlencode "__RequestVerificationToken=$(token /Identity/Account/Login)" "$url/Identity/Account/Login"
-request -o /dev/null --data-urlencode "folders=Serie" --data-urlencode "__RequestVerificationToken=$(token /Library)" "$url/Library/Import"
+request -o /dev/null --data-urlencode "path=" --data-urlencode "folders=Serie" --data-urlencode "__RequestVerificationToken=$(token /Library)" "$url/Library/Import"
 
 for _ in $(seq 20); do request "$url/allSsubtitles?id=1" | grep -q '"cs"' && break; sleep 1; done
 request "$url/subtitles?id=1" | grep -q Ahoj

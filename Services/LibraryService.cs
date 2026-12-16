@@ -1,108 +1,219 @@
 using AnimeStreamerV2.DbContextFile;
 using AnimeStreamerV2.Models;
 using Microsoft.EntityFrameworkCore;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace AnimePlayerV2.Services
 {
-    public record LibraryFolder( string Name, int VideoCount, int ImportedCount );
+    public record LibraryFolder( string Name, string Series, int VideoCount, int ImportedCount, bool Selected );
+
+    /// <summary>The chosen anime folder. Every subfolder that is not excluded is imported, including the ones added later.</summary>
+    public class LibrarySettings
+    {
+        public string Folder { get; set; } = "";
+        public string UserId { get; set; } = "";
+        public HashSet<string> Excluded { get; set; } = [];
+
+        /// <summary>Files imported before. The automatic scan skips them, so deleted episodes do not come back.</summary>
+        public HashSet<string> Processed { get; set; } = [];
+    }
 
     /// <summary>
     /// Imports an existing video library (one folder = one series). The files stay where they are and are never modified.
     /// </summary>
     public partial class LibraryService( AnimeDbContext context, MediaStorage storage, MediaProcessor processor )
     {
+        /// <summary>Represents videos placed directly in the chosen folder.</summary>
+        public const string LooseFiles = ".";
+
         private static readonly EnumerationOptions Recursive = new() { RecurseSubdirectories = true, IgnoreInaccessible = true, MaxRecursionDepth = 4 };
         private static readonly EnumerationOptions TopOnly = new() { IgnoreInaccessible = true };
+        private static readonly SemaphoreSlim ImportLock = new( 1, 1 );
+        private static readonly string[] UnsortedFolders = ["download", "downloads", "roztřídit", "roztridit", "podklady"];
 
-        public async Task<List<LibraryFolder>> GetFoldersAsync()
+        private string SettingsPath => Path.Combine( storage.RootPath, "library.json" );
+
+        public LibrarySettings? GetSettings() =>
+            File.Exists( SettingsPath ) ? JsonSerializer.Deserialize<LibrarySettings>( File.ReadAllText( SettingsPath ) ) : null;
+
+        /// <summary>Returns the normalized relative path, or null when the folder does not exist inside the library.</summary>
+        public string? FindFolder( string? folder )
         {
             if( storage.LibraryPath == null )
             {
-                return [];
+                return null;
             }
+            string[] segments = ( folder ?? "" ).Split( '/', StringSplitOptions.RemoveEmptyEntries );
+            if( segments.Any( s => IsSystemFolder( s ) || s != MediaStorage.GetFileName( s ) ) )
+            {
+                return null;
+            }
+            string path = string.Join( '/', segments );
+            return Directory.Exists( Path.Combine( storage.LibraryPath, path ) ) ? path : null;
+        }
 
-            List<string> imported = await context.Episodes
-                .Where( e => e.VideoPath != null && e.VideoPath.StartsWith( MediaStorage.LibraryPrefix ) )
-                .Select( e => e.VideoPath! )
-                .ToListAsync();
-
-            return Directory.EnumerateDirectories( storage.LibraryPath, "*", TopOnly )
-                .Select( d => Path.GetFileName( d ) )
-                .Where( n => !IsSystemFolder( n ) )
-                .Order( StringComparer.CurrentCultureIgnoreCase )
-                .Select( n => new LibraryFolder( n, FindVideos( n ).Count, imported.Count( p => p.StartsWith( FolderPrefix( n ), StringComparison.Ordinal ) ) ) )
-                .Where( f => f.VideoCount > 0 )
+        public async Task<List<LibraryFolder>> GetFoldersAsync( string root )
+        {
+            LibrarySettings? settings = GetSettings();
+            HashSet<string> imported = ( await GetImportedAsync() ).Select( e => e.VideoPath! ).ToHashSet( StringComparer.Ordinal );
+            return GetFolderNames( root )
+                .Select( n => (Name: n, Videos: FindVideos( root, n )) )
+                .Where( f => f.Name != LooseFiles || f.Videos.Count > 0 )
+                .Select( f => new LibraryFolder( f.Name, GetSeriesName( root, f.Name ), f.Videos.Count,
+                    f.Videos.Count( v => imported.Contains( MediaStorage.LibraryPrefix + v ) ),
+                    settings?.Folder == root ? !settings.Excluded.Contains( f.Name ) : !UnsortedFolders.Contains( f.Name.ToLowerInvariant() ) ) )
                 .ToList();
         }
 
-        /// <summary>Imports new videos from the folder and returns their number. Already imported files are skipped.</summary>
-        public async Task<int> ImportAsync( string folder, string userId )
+        /// <summary>Remembers the chosen folder and imports everything in it except the excluded subfolders.</summary>
+        public async Task<int> SelectAsync( string root, IEnumerable<string> selected, string userId )
         {
-            if( storage.LibraryPath == null || folder != MediaStorage.GetFileName( folder ) || IsSystemFolder( folder )
-                || !Directory.Exists( Path.Combine( storage.LibraryPath, folder ) ) )
+            await ImportLock.WaitAsync();
+            try
             {
-                return 0;
+                var settings = new LibrarySettings
+                {
+                    Folder = root,
+                    UserId = userId,
+                    Excluded = GetFolderNames( root ).Except( selected ).ToHashSet(),
+                    Processed = GetSettings()?.Processed ?? []
+                };
+                SaveSettings( settings );
+                return await ImportAsync( settings, false );
             }
-
-            string prefix = FolderPrefix( folder );
-            List<AnimeEpisodeModel> existing = await context.Episodes
-                .Where( e => e.VideoPath != null && e.VideoPath.StartsWith( prefix ) )
-                .ToListAsync();
-            HashSet<string> known = existing.Select( e => e.VideoPath! ).ToHashSet( StringComparer.Ordinal );
-            List<string> newVideos = FindVideos( folder ).Where( v => !known.Contains( MediaStorage.LibraryPrefix + v ) ).ToList();
-            if( newVideos.Count == 0 )
+            finally
             {
-                return 0;
+                ImportLock.Release();
             }
+        }
 
-            await using var transaction = await context.Database.BeginTransactionAsync();
-            AnimeModel? anime = existing.Count > 0 ? await context.Animes.FindAsync( existing[0].AnimeId ) : null;
-            if( anime == null )
+        /// <summary>Imports files added since the last scan.</summary>
+        public async Task<int> ScanAsync()
+        {
+            await ImportLock.WaitAsync();
+            try
             {
-                anime = new AnimeModel { Name = folder, Description = "Importováno z knihovny.", CountryOfOrigin = "Japan", CreaterId = userId };
-                context.Animes.Add( anime );
-                await context.SaveChangesAsync();
+                LibrarySettings? settings = GetSettings();
+                return settings == null || FindFolder( settings.Folder ) == null ? 0 : await ImportAsync( settings, true );
             }
+            finally
+            {
+                ImportLock.Release();
+            }
+        }
 
-            var lastEpisode = existing.GroupBy( e => e.Season ).ToDictionary( g => g.Key, g => g.Max( e => e.EpisodeNumber ) );
+        private async Task<int> ImportAsync( LibrarySettings settings, bool automatic )
+        {
+            List<AnimeEpisodeModel> imported = await GetImportedAsync();
+            HashSet<string> known = imported.Select( e => e.VideoPath! ).ToHashSet( StringComparer.Ordinal );
             var added = new List<AnimeEpisodeModel>();
-            foreach( string video in newVideos )
+
+            // "Overlord 1s" a "Overlord 2s" jsou sezóny jedné série
+            var series = GetFolderNames( settings.Folder )
+                .Where( n => !settings.Excluded.Contains( n ) )
+                .GroupBy( n => GetSeriesName( settings.Folder, n ), StringComparer.OrdinalIgnoreCase );
+            foreach( var group in series )
             {
-                (int season, int? parsedNumber) = ParseEpisode( video );
+                List<string> all = group.SelectMany( n => FindVideos( settings.Folder, n ) ).ToList();
+                List<string> videos = all
+                    .Where( v => !known.Contains( MediaStorage.LibraryPrefix + v ) )
+                    .Where( v => !automatic || ( !settings.Processed.Contains( v ) && IsComplete( v ) ) )
+                    .ToList();
+                if( videos.Count == 0 )
+                {
+                    continue;
+                }
+
+                HashSet<string> paths = all.Select( v => MediaStorage.LibraryPrefix + v ).ToHashSet( StringComparer.Ordinal );
+                int? animeId = imported.FirstOrDefault( e => paths.Contains( e.VideoPath! ) )?.AnimeId;
+                AnimeModel? anime = animeId == null ? null : await context.Animes.FindAsync( animeId );
+                if( anime == null )
+                {
+                    anime = new AnimeModel { Name = group.Key, Description = "Importováno z knihovny.", CountryOfOrigin = "Japan", CreaterId = settings.UserId };
+                    context.Animes.Add( anime );
+                    await context.SaveChangesAsync();
+                }
+                added.AddRange( CreateEpisodes( anime.Id, settings, videos, imported.Where( e => e.AnimeId == anime.Id ) ) );
+            }
+
+            context.Episodes.AddRange( added );
+            await context.SaveChangesAsync();
+            if( added.Count > 0 )
+            {
+                settings.Processed.UnionWith( added.Select( e => e.VideoPath![MediaStorage.LibraryPrefix.Length..] ) );
+                SaveSettings( settings );
+                added.ForEach( e => processor.QueueSubtitles( e.Id ) );
+            }
+            return added.Count;
+        }
+
+        private IEnumerable<AnimeEpisodeModel> CreateEpisodes( int animeId, LibrarySettings settings, List<string> videos, IEnumerable<AnimeEpisodeModel> existing )
+        {
+            var lastEpisode = existing.GroupBy( e => e.Season ).ToDictionary( g => g.Key, g => g.Max( e => e.EpisodeNumber ) );
+            foreach( string video in videos )
+            {
+                (int season, int? parsedNumber) = ParseEpisode( settings.Folder == "" ? video : video[( settings.Folder.Length + 1 )..] );
                 int number = parsedNumber ?? lastEpisode.GetValueOrDefault( season ) + 1;
                 lastEpisode[season] = Math.Max( number, lastEpisode.GetValueOrDefault( season ) );
-
-                added.Add( new AnimeEpisodeModel
+                yield return new AnimeEpisodeModel
                 {
-                    AnimeId = anime.Id,
+                    AnimeId = animeId,
                     Name = Path.GetFileNameWithoutExtension( video ),
                     Season = season,
                     EpisodeNumber = number,
                     VideoPath = MediaStorage.LibraryPrefix + video,
-                    Subtitles = FindSubtitles( video, userId )
-                } );
+                    Subtitles = FindSubtitles( video, settings.UserId )
+                };
             }
-            context.Episodes.AddRange( added );
-            await context.SaveChangesAsync();
-            await transaction.CommitAsync();
-            added.ForEach( e => processor.QueueSubtitles( e.Id ) );
-            return newVideos.Count;
         }
+
+        private Task<List<AnimeEpisodeModel>> GetImportedAsync() => context.Episodes.AsNoTracking()
+            .Where( e => e.VideoPath != null && e.VideoPath.StartsWith( MediaStorage.LibraryPrefix ) )
+            .ToListAsync();
+
+        private void SaveSettings( LibrarySettings settings )
+        {
+            string temporary = SettingsPath + ".tmp";
+            File.WriteAllText( temporary, JsonSerializer.Serialize( settings ) );
+            File.Move( temporary, SettingsPath, true );
+        }
+
+        private List<string> GetFolderNames( string root ) =>
+            Directory.EnumerateDirectories( Path.Combine( storage.LibraryPath!, root ), "*", TopOnly )
+                .Select( d => Path.GetFileName( d ) )
+                .Where( n => !IsSystemFolder( n ) )
+                .Order( StringComparer.CurrentCultureIgnoreCase )
+                .Prepend( LooseFiles )
+                .ToList();
+
+        /// <summary>Series name without tags and season, for example "Overlord 2s [1080p]" is "Overlord".</summary>
+        private string GetSeriesName( string root, string folder )
+        {
+            string name = folder == LooseFiles ? "" : Clean( folder );
+            name = Spaces().Replace( RomanSeason().Replace( Season().Replace( name, " " ), " " ), " " ).Trim( ' ', '-', '.', ',' );
+            // Složka "Season 1" přímo ve vybrané složce: sérií je vybraná složka
+            return name != "" ? name : root != "" ? root.Split( '/' )[^1] : folder == LooseFiles ? "Nezařazené" : folder;
+        }
+
+        // Rozkopírovaný soubor se přidá až při dalším průchodu
+        private bool IsComplete( string video ) =>
+            File.GetLastWriteTimeUtc( Path.Combine( storage.LibraryPath!, video ) ) < DateTime.UtcNow.AddMinutes( -5 );
 
         /// <summary>Reads the season and episode number from a relative path such as "Show/Season 2/[Group] Show - 05 [1080p].mkv".</summary>
         public static (int Season, int? Episode) ParseEpisode( string relativePath )
         {
             string[] segments = relativePath.Split( '/' );
-            string name = Tags().Replace( Path.GetFileNameWithoutExtension( segments[^1] ), " " ).Replace( '_', ' ' );
+            string name = Clean( Path.GetFileNameWithoutExtension( segments[^1] ) );
 
             Match both = SeasonAndEpisode().Match( name );
             if( both.Success )
             {
-                return (Math.Max( 1, int.Parse( both.Groups[1].Value ) ), int.Parse( both.Groups[2].Value ));
+                int[] numbers = both.Groups.Values.Skip( 1 ).Where( g => g.Success ).Select( g => int.Parse( g.Value ) ).ToArray();
+                return (Math.Max( 1, numbers[0] ), numbers[1]);
             }
 
-            int season = FindSeason( name ) ?? segments[..^1].Reverse().Select( FindSeason ).FirstOrDefault( s => s != null ) ?? 1;
+            int season = FindSeason( name ) ?? segments[..^1].Reverse().Select( s => FindSeason( Clean( s ) ) ).FirstOrDefault( s => s != null ) ?? 1;
             string rest = Quality().Replace( Season().Replace( name, " " ), " " );
             Match episode = DashEpisode().Match( rest );
             if( !episode.Success )
@@ -119,11 +230,18 @@ namespace AnimePlayerV2.Services
         private static int? FindSeason( string text )
         {
             Match match = Season().Match( text );
-            return match.Success ? Math.Max( 1, int.Parse( match.Groups.Values.Skip( 1 ).First( g => g.Success ).Value ) ) : null;
+            if( match.Success )
+            {
+                return Math.Max( 1, int.Parse( match.Groups.Values.Skip( 1 ).First( g => g.Success ).Value ) );
+            }
+            match = RomanSeason().Match( text );
+            return match.Success ? Array.IndexOf( RomanNumbers, match.Groups[1].Value ) + 1 : null;
         }
 
-        private List<string> FindVideos( string folder ) =>
-            Directory.EnumerateFiles( Path.Combine( storage.LibraryPath!, folder ), "*", Recursive )
+        private static string Clean( string name ) => Tags().Replace( name, " " ).Replace( '_', ' ' ).Trim();
+
+        private List<string> FindVideos( string root, string folder ) =>
+            Directory.EnumerateFiles( Path.Combine( storage.LibraryPath!, root, folder == LooseFiles ? "" : folder ), "*", folder == LooseFiles ? TopOnly : Recursive )
                 .Where( MediaStorage.IsVideo )
                 .Select( f => Path.GetRelativePath( storage.LibraryPath!, f ).Replace( '\\', '/' ) )
                 .Where( f => !f.Split( '/' ).Any( IsSystemFolder ) )
@@ -147,19 +265,26 @@ namespace AnimePlayerV2.Services
                 .ToList();
         }
 
-        private static string FolderPrefix( string folder ) => $"{MediaStorage.LibraryPrefix}{folder}/";
-
         // #recycle, @eaDir and hidden folders on Synology
         private static bool IsSystemFolder( string name ) => name.StartsWith( '#' ) || name.StartsWith( '@' ) || name.StartsWith( '.' );
 
         [GeneratedRegex( @"\[[^\]]*\]|\([^)]*\)" )]
         private static partial Regex Tags();
 
-        [GeneratedRegex( @"\bS(\d{1,2})[ ._-]*E(\d{1,4})", RegexOptions.IgnoreCase )]
+        [GeneratedRegex( @"\bS(\d{1,2})[ ._-]*E(\d{1,4})|\b(\d{1,2})s[ ._-]*(?:e|ep|d[ií]l)?[ ._-]*(\d{1,4})\b(?![pi]\b)|\b(\d{1,2})x(\d{2,3})\b", RegexOptions.IgnoreCase )]
         private static partial Regex SeasonAndEpisode();
 
-        [GeneratedRegex( @"\b(?:S|season[ ._-]*|s[eé]rie[ ._-]*)(\d{1,2})\b|\b(\d{1,2})(?:st|nd|rd|th)[ ._-]+season\b|\b(\d{1,2})\.?[ _-]*(?:s[eé]rie|[rř]ada)\b", RegexOptions.IgnoreCase )]
+        [GeneratedRegex( @"\b(?:S|season[ ._-]*|s[eé]rie[ ._-]*)(\d{1,2})\b|\b(\d{1,2})s\b|\b(\d{1,2})(?:st|nd|rd|th)[ ._-]+season\b|\b(\d{1,2})\.?[ _-]*(?:s[eé]rie|[rř]ada)\b", RegexOptions.IgnoreCase )]
         private static partial Regex Season();
+
+        private static readonly string[] RomanNumbers = ["I", "II", "III", "IV", "V", "VI"];
+
+        // "Overlord II - 02"; samotné I a V by se pletlo s názvy
+        [GeneratedRegex( @"(?<=\w )(II|III|IV|VI)(?= *(?:-|$))" )]
+        private static partial Regex RomanSeason();
+
+        [GeneratedRegex( @" {2,}" )]
+        private static partial Regex Spaces();
 
         [GeneratedRegex( @"\b\d{3,4}[pi]\b|\b[xh]\.?26[45]\b|\b\d+-?bit\b", RegexOptions.IgnoreCase )]
         private static partial Regex Quality();
