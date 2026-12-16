@@ -146,7 +146,7 @@ app.MapGet( "/allSsubtitles", async ( int id, AnimeDbContext dbContext ) =>
         .ToListAsync() ) ).RequireAuthorization();
 
 app.MapGet( "/subtitleState", ( int id, MediaProcessor processor ) =>
-    Results.Json( new { preparing = processor.PrepareSubtitles( id ) } ) ).RequireAuthorization();
+    Results.Json( new { preparing = processor.PrepareSubtitles( id ), percent = processor.GetSubtitlePercent( id ) } ) ).RequireAuthorization();
 
 app.MapGet( "/subtitles", async ( int id, AnimeDbContext dbContext ) =>
 {

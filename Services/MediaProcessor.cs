@@ -31,6 +31,9 @@ namespace AnimePlayerV2.Services
         // Čtení velkých souborů po jednom, jinak disk NASu nestíhá obsluhovat stránky a přehrávání
         private readonly SemaphoreSlim _disk = new( 1, 1 );
         private readonly ConcurrentDictionary<int, MediaJobStatus> _conversions = new();
+        private readonly ConcurrentDictionary<int, int> _subtitlePercent = new();
+        private readonly object _backgroundLock = new();
+        private (int EpisodeId, CancellationTokenSource Run)? _background;
         private volatile bool _working;
 
         /// <summary>Number of videos waiting for processing, including the current one.</summary>
@@ -49,8 +52,32 @@ namespace AnimePlayerV2.Services
             if( _urgent.TryAdd( episodeId, true ) )
             {
                 _urgentQueue.Writer.TryWrite( new Job( episodeId, false ) );
+                InterruptBackground( episodeId );
             }
             return _urgent.GetValueOrDefault( episodeId );
+        }
+
+        /// <summary>Progress of the subtitle extraction, 0 while it waits.</summary>
+        public int GetSubtitlePercent( int episodeId ) => _subtitlePercent.GetValueOrDefault( episodeId );
+
+        // Čtení velkého souboru na pozadí trvá i minuty, člověk u přehrávače na něj nesmí čekat
+        private void InterruptBackground( int episodeId )
+        {
+            lock( _backgroundLock )
+            {
+                if( _background is { } current && current.EpisodeId != episodeId )
+                {
+                    current.Run.Cancel();
+                }
+            }
+        }
+
+        private async Task WaitForUrgentAsync( CancellationToken token )
+        {
+            while( _urgent.Values.Any( waiting => waiting ) )
+            {
+                await Task.Delay( 500, token );
+            }
         }
 
         /// <summary>Queues a conversion unless one is already waiting or running.</summary>
@@ -79,17 +106,32 @@ namespace AnimePlayerV2.Services
         {
             await foreach( Job job in queue.Reader.ReadAllAsync( stoppingToken ) )
             {
+                bool background = queue == _queue;
+                using var run = CancellationTokenSource.CreateLinkedTokenSource( stoppingToken );
                 if( !job.Convert )
                 {
                     _working = true;
                 }
                 try
                 {
-                    await ProcessAsync( job, stoppingToken );
+                    if( background )
+                    {
+                        lock( _backgroundLock )
+                        {
+                            _background = (job.EpisodeId, run);
+                        }
+                        await WaitForUrgentAsync( run.Token );
+                    }
+                    await ProcessAsync( job, run.Token );
                 }
                 catch( OperationCanceledException ) when( stoppingToken.IsCancellationRequested )
                 {
                     return;
+                }
+                catch( OperationCanceledException ) when( run.IsCancellationRequested )
+                {
+                    // Přednost dostal puštěný díl, tenhle se zpracuje později
+                    QueueSubtitles( job.EpisodeId );
                 }
                 catch( Exception ex )
                 {
@@ -100,10 +142,24 @@ namespace AnimePlayerV2.Services
                         _conversions[job.EpisodeId] = new MediaJobStatus( "failed", 0, message );
                     }
                 }
+                finally
+                {
+                    if( background )
+                    {
+                        lock( _backgroundLock )
+                        {
+                            _background = null;
+                        }
+                    }
+                }
                 if( !job.Convert )
                 {
                     _working = false;
-                    _urgent.TryUpdate( job.EpisodeId, false, true );
+                    _subtitlePercent.TryRemove( job.EpisodeId, out _ );
+                    if( !background )
+                    {
+                        _urgent.TryUpdate( job.EpisodeId, false, true );
+                    }
                 }
             }
         }
@@ -127,6 +183,7 @@ namespace AnimePlayerV2.Services
         /// <summary>Saves a frame from the first third of the video. Returns false when no frame was produced.</summary>
         public async Task<bool> CreateThumbnailAsync( string source, string target, CancellationToken token )
         {
+            await WaitForUrgentAsync( token );
             await _disk.WaitAsync( token );
             try
             {
@@ -200,7 +257,7 @@ namespace AnimePlayerV2.Services
 
             try
             {
-                await ExtractSubtitlesAsync( context, episode, source, streams, token );
+                await ExtractSubtitlesAsync( context, episode, source, streams, Duration( info.RootElement ), token );
                 string marker = storage.GetProcessedMarkerPath( episode.Id );
                 Directory.CreateDirectory( Path.GetDirectoryName( marker )! );
                 await File.WriteAllTextAsync( marker, "", token );
@@ -219,7 +276,7 @@ namespace AnimePlayerV2.Services
             }
         }
 
-        private async Task ExtractSubtitlesAsync( AnimeDbContext context, AnimeEpisodeModel episode, string source, List<JsonElement> streams, CancellationToken token )
+        private async Task ExtractSubtitlesAsync( AnimeDbContext context, AnimeEpisodeModel episode, string source, List<JsonElement> streams, double duration, CancellationToken token )
         {
             List<JsonElement> missing = streams
                 .Where( s => Text( s, "codec_type" ) == "subtitle" && TextSubtitles.Contains( Text( s, "codec_name" ) ) )
@@ -236,7 +293,7 @@ namespace AnimePlayerV2.Services
             Directory.CreateDirectory( fonts );
 
             // Vše jedním průchodem, soubor se z disku čte jen jednou. Názvy příloh se záměrně nepřebírají z videa.
-            var arguments = new List<string> { "-v", "error", "-nostdin", "-y" };
+            var arguments = new List<string> { "-v", "error", "-nostdin", "-y", "-progress", "pipe:1" };
             foreach( JsonElement font in streams.Where( IsFont ) )
             {
                 int index = Index( font );
@@ -248,7 +305,13 @@ namespace AnimePlayerV2.Services
                 string codec = Text( subtitle, "codec_name" ) is "ass" or "ssa" ? "copy" : "ass";
                 arguments.AddRange( ["-map", $"0:{Index( subtitle )}", "-c:s", codec, "-f", "ass", Path.Combine( directory, SubtitleName( subtitle ) )] );
             }
-            await RunAsync( "ffmpeg", arguments, null, token );
+            await RunAsync( "ffmpeg", arguments, line =>
+            {
+                if( Percent( line, duration ) is int percent )
+                {
+                    _subtitlePercent[episode.Id] = percent;
+                }
+            }, token );
 
             foreach( JsonElement subtitle in missing )
             {
@@ -286,15 +349,14 @@ namespace AnimePlayerV2.Services
             }
             arguments.AddRange( ["-map_metadata", "-1", "-map_chapters", "-1", "-movflags", "+faststart", temporary] );
 
-            double duration = info.TryGetProperty( "format", out JsonElement format )
-                && double.TryParse( Text( format, "duration" ), NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds ) ? seconds : 0;
+            double duration = Duration( info );
             try
             {
                 await RunAsync( "ffmpeg", arguments, line =>
                 {
-                    if( duration > 0 && line.StartsWith( "out_time_us=" ) && long.TryParse( line["out_time_us=".Length..], out long position ) )
+                    if( Percent( line, duration ) is int percent )
                     {
-                        _conversions[episodeId] = new MediaJobStatus( "running", (int)Math.Clamp( position / 10_000 / duration, 0, 99 ) );
+                        _conversions[episodeId] = new MediaJobStatus( "running", percent );
                     }
                 }, token );
                 File.Move( temporary, target, true );
@@ -366,6 +428,14 @@ namespace AnimePlayerV2.Services
                 // Krátký příkaz mohl mezitím skončit
             }
         }
+
+        private static double Duration( JsonElement info ) => info.TryGetProperty( "format", out JsonElement format )
+            && double.TryParse( Text( format, "duration" ), NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds ) ? seconds : 0;
+
+        // Řádek z výstupu ffmpeg -progress
+        private static int? Percent( string line, double duration ) =>
+            duration > 0 && line.StartsWith( "out_time_us=" ) && long.TryParse( line["out_time_us=".Length..], out long position )
+                ? (int)Math.Clamp( position / 10_000 / duration, 0, 99 ) : null;
 
         private static string SubtitleName( JsonElement stream ) => $"embedded_{Index( stream )}.ass";
 

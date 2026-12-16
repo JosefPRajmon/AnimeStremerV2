@@ -280,7 +280,7 @@
             if (episode !== videoID) return;
             selectPreferredSubtitle(all);
             if (all.length === 0) {
-                showSubtitleMessage(state.preparing ? "Titulky se připravují…" : "Toto video nemá titulky, které jde zobrazit.");
+                showSubtitleMessage(state.preparing ? `Titulky se připravují… ${state.percent ? state.percent + " %" : ""}` : "Toto video nemá titulky, které jde zobrazit.");
             } else {
                 subtitleMenu.replaceChildren();
                 addSubtitleButton("Vypnout", () => selectSubtitle(null), selectedSubtitle === null);
