@@ -366,3 +366,12 @@ FodyWeavers.xsd
 
 
 wwwroot/anime/
+
+# Docker / NAS
+.env
+/data/
+/media/
+*.db
+*.db-shm
+*.db-wal
+/library/

@@ -225,9 +225,15 @@
                 }
 
             }
-            catch (Exception ex)
+            catch (Exception)
             {
             }
+            @await Component.InvokeAsync("AnimeRow", new
+                {
+                    AnimeList = Model.OrderBy(anime => anime.Name).ToList(),
+                    RowName = "All anime",
+                    BaseUrl = ViewData["baseUrl"]
+                })
         }
         break;
 }

@@ -1,5 +1,38 @@
-﻿@*
-    For more information on enabling MVC for empty projects, visit https://go.microsoft.com/fwlink/?LinkID=397860
-*@
+@using test.Controllers
+@using test.Models.AdminSystem
+@model List<UserRolesViewModel>
 @{
+    ViewData["Title"] = "Users";
 }
+
+<h1>Users</h1>
+@if (TempData["Message"] is string message)
+{
+    <p class="alert alert-info">@message</p>
+}
+<table class="table">
+    <thead>
+        <tr><th>User</th><th>Roles</th><th>Add role</th></tr>
+    </thead>
+    <tbody>
+        @foreach (var user in Model)
+        {
+            <tr>
+                <td>@user.Name</td>
+                <td>@string.Join(", ", user.Roles)</td>
+                <td>
+                    <form asp-action="AssignRole" method="post">
+                        <input type="hidden" name="userId" value="@user.Id" />
+                        <select name="roleName" aria-label="Role">
+                            @foreach (var role in DbInitializer.RoleNames.Except(user.Roles))
+                            {
+                                <option>@role</option>
+                            }
+                        </select>
+                        <button type="submit" class="btn btn-secondary btn-sm">Add</button>
+                    </form>
+                </td>
+            </tr>
+        }
+    </tbody>
+</table>

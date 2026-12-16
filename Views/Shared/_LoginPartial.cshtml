@@ -25,6 +25,11 @@
                 <div class="dropdown-menu creator-menu">
                     <a class="dropdown-item" asp-area="" asp-controller="Anime" asp-action="Create">Add New Anime</a>
                     <a class="dropdown-item" asp-area="" asp-route-id="@(UserManager.GetUserId(User))" asp-controller="Anime" asp-action="Index">My Anime</a>
+                    @if (User.IsInRole("Admin"))
+                    {
+                        <a class="dropdown-item" asp-area="" asp-controller="UserAdmin" asp-action="Index">Users</a>
+                        <a class="dropdown-item" asp-area="" asp-controller="Library" asp-action="Index">Library</a>
+                    }
 
                 </div>
             </li>
@@ -39,7 +44,7 @@
                 <div class="dropdown-divider"></div>
                 <a class="dropdown-item" asp-area="Identity" asp-page="/Account/Manage/Index">Settings</a>
 
-                <form id="logoutForm" asp-area="Identity" asp-page="/Account/Logout" asp-route-returnUrl="@Url.Action("Index", "Home", new { area = "" })">
+                <form id="logoutForm" asp-area="Identity" asp-page="/Account/Logout" asp-route-returnUrl="@Url.Action("Index", "Anime", new { area = "" })">
                     <button type="submit" class="dropdown-item">Logout</button>
                 </form>
             </div>

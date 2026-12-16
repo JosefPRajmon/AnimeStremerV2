@@ -1,0 +1,19 @@
+services:
+  animeplayer:
+    build: .
+    image: animeplayer
+    container_name: animeplayer
+    restart: unless-stopped
+    # Uživatel NASu, kterému patří složky níže (zjistíte příkazem "id" přes SSH)
+    user: "${PUID:-1026}:${PGID:-100}"
+    ports:
+      - "${PORT:-8085}:8080"
+    environment:
+      Admin__Email: ${ADMIN_EMAIL:?Doplnte ADMIN_EMAIL do souboru .env}
+      Admin__Password: ${ADMIN_PASSWORD:?Doplnte ADMIN_PASSWORD do souboru .env}
+      ReverseProxy__Enabled: ${REVERSE_PROXY:-false}
+    volumes:
+      - ${DATA_PATH:-./data}:/data
+      - ${MEDIA_PATH:-./media}:/media
+      # Knihovna se připojuje jen pro čtení
+      - ${LIBRARY_PATH:-./library}:/library:ro

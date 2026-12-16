@@ -57,7 +57,7 @@
                 <table>
                     @foreach (var Subtitle in Model.Subtitles)
                     {
-                        <tr><td><label>@Subtitle.Path.Split("\\").Last()</label></td><td><input style="width:30px" id="version@(Subtitle.Id)" type="text" value="@Subtitle.Version" /></td><td><button onclick="uploadFiles(`subtitle`,@Subtitle.Id)">Update</button></td></tr>
+                        <tr><td><label>@AnimePlayerV2.Services.MediaStorage.GetFileName(Subtitle.Path)</label></td><td><input style="width:30px" id="version@(Subtitle.Id)" type="text" value="@Subtitle.Version" /></td><td><button onclick="uploadFiles(`subtitle`,@Subtitle.Id)">Update</button></td></tr>
                     }
                 </table>
 

@@ -4,14 +4,18 @@
     <div class="anime-scroll-container">
         @foreach (var item in Model)
         {
-            if (item.IconPath!=null)
-            {
-                <div class="anime-item" name="@item.Name">
-                    <a href="@Url.Action("Details", "Anime", new { id = item.Id })">
-                        <img src="@ViewData["BaseUrl"]@item.IconPath" alt="Anime Icon" class="rounded-image" />
-                    </a>
-                </div>
-            }
+            <div class="anime-item" name="@item.Name">
+                <a href="@Url.Action("Details", "Anime", new { id = item.Id })">
+                    @if (item.IconPath != null)
+                    {
+                        <img src="@ViewData["BaseUrl"]@item.IconPath" alt="@item.Name" class="rounded-image" />
+                    }
+                    else
+                    {
+                        <span>@item.Name</span>
+                    }
+                </a>
+            </div>
         }
     </div>
 </div>

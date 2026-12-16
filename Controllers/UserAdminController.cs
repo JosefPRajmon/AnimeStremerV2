@@ -1,11 +1,15 @@
-﻿using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using test.Models.AdminSystem;
 
 namespace test.Controllers
 {
-
-    // [Authorize(Roles = "Admin")]
+    /// <summary>
+    /// Lets administrators assign roles to users.
+    /// </summary>
+    [Authorize( Roles = "Admin" )]
     public class UserAdminController : Controller
     {
         private readonly UserManager<ApplicationUser> _userManager;
@@ -15,46 +19,38 @@ namespace test.Controllers
             _userManager = userManager;
         }
 
+        public async Task<IActionResult> Index()
+        {
+            var model = new List<UserRolesViewModel>();
+            foreach( ApplicationUser user in await _userManager.Users.OrderBy( u => u.UserName ).ToListAsync() )
+            {
+                model.Add( new UserRolesViewModel( user.Id, user.UserName ?? user.Id, await _userManager.GetRolesAsync( user ) ) );
+            }
+            return View( model );
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
         public async Task<IActionResult> AssignRole( string userId, string roleName )
         {
-            var user = await _userManager.FindByIdAsync(userId);
+            if( !DbInitializer.RoleNames.Contains( roleName ) )
+            {
+                return BadRequest();
+            }
+
+            var user = await _userManager.FindByIdAsync( userId );
             if( user == null )
             {
                 return NotFound();
             }
 
-            var result = await _userManager.AddToRoleAsync(user, roleName);
-            if( result.Succeeded )
-            {
-                return RedirectToAction( "Index", "Home" ); // nebo kam chcete přesměrovat po úspěchu
-            }
-
-            foreach( var error in result.Errors )
-            {
-                ModelState.AddModelError( "", error.Description );
-            }
-
-            return View( "Error" );
+            var result = await _userManager.AddToRoleAsync( user, roleName );
+            TempData["Message"] = result.Succeeded
+                ? $"{user.UserName}: role {roleName} přidána."
+                : string.Join( " ", result.Errors.Select( e => e.Description ) );
+            return RedirectToAction( nameof( Index ) );
         }
-        /*
-        [Authorize]
-        public async Task<IActionResult> MakeAdmin()
-        {
-            var user = await _userManager.GetUserAsync(User);
-            if (user == null)
-            {
-                return NotFound();
-            }
-
-            var result = await _userManager.AddToRoleAsync(user, "Admin");
-            if (result.Succeeded)
-            {
-                return Content("Jste nyní admin!");
-            }
-
-            return Content("Něco se pokazilo.");
-        }*/
     }
 
-
+    public record UserRolesViewModel( string Id, string Name, IList<string> Roles );
 }

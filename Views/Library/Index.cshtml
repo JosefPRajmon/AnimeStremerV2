@@ -1,0 +1,41 @@
+@model List<AnimePlayerV2.Services.LibraryFolder>
+@{
+    ViewData["Title"] = "Library";
+}
+
+<h1>Knihovna</h1>
+@if (TempData["Message"] is string message)
+{
+    <p class="alert alert-info">@message</p>
+}
+@if (ViewData["Configured"] is not true)
+{
+    <p>Složka s knihovnou není nastavená (Library:RootPath).</p>
+}
+else if (Model.Count == 0)
+{
+    <p>V knihovně nejsou žádné složky s videi, nebo k nim aplikace nemá přístup.</p>
+}
+else
+{
+    <p>Vyberte složky se sériemi. Soubory zůstanou na svém místě. Opakovaný import přidá jen nové díly.</p>
+    <form asp-action="Import" method="post">
+        <table class="table">
+            <thead>
+                <tr><th></th><th>Složka</th><th>Videa</th><th>Importováno</th></tr>
+            </thead>
+            <tbody>
+                @for (int i = 0; i < Model.Count; i++)
+                {
+                    <tr>
+                        <td><input type="checkbox" id="folder@(i)" name="folders" value="@Model[i].Name" /></td>
+                        <td><label for="folder@(i)">@Model[i].Name</label></td>
+                        <td>@Model[i].VideoCount</td>
+                        <td>@Model[i].ImportedCount</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+        <button type="submit" class="btn btn-anime">Importovat vybrané</button>
+    </form>
+}
