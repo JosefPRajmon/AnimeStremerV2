@@ -26,7 +26,9 @@ Potřebujete balíček **Container Manager** (DSM 7.2 a novější).
 
 Série ze složek načtete v nabídce **Creator → Library**. Sezóna a číslo dílu se poznají z názvu souboru. Titulky `.ass` a `.ssa` se stejným názvem, jako má video, se připojí automaticky.
 
-Video musí umět přehrát prohlížeč. Nejjistější je MP4 s H.264 a AAC, soubory MKV fungují jen v některých prohlížečích a titulky uvnitř MKV se zatím nezobrazí.
+Textové titulky a písma uložené uvnitř MKV se po importu vytáhnou na pozadí. U velké knihovny to chvíli trvá, protože se musí přečíst celé soubory. Obrázkové titulky (PGS, VobSub) podporované nejsou.
+
+Když prohlížeč video nepřehraje, použijte u epizody tlačítko **Nefunguje? Zkusit převést**. Vytvoří se kopie v MP4 ve složce `media`, původní soubor zůstane beze změny. Video v běžném H.264 se jen přebalí, jiné formáty se převádějí a na NASu to může trvat i déle než samotný díl.
 
 Videa se bez přihlášení nepřehrají, registrace je ale otevřená každému, kdo se na adresu dostane. Aplikaci proto nechte v domácí síti nebo za VPN. Když ji dáte za reverzní proxy Synology s HTTPS, nastavte `REVERSE_PROXY=true`.
 

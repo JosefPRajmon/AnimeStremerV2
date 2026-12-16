@@ -1,0 +1,263 @@
+using AnimeStreamerV2.DbContextFile;
+using AnimeStreamerV2.Models;
+using Microsoft.EntityFrameworkCore;
+using System.Collections.Concurrent;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Globalization;
+using System.Text.Json;
+using System.Threading.Channels;
+
+namespace AnimePlayerV2.Services
+{
+    public record MediaJobStatus( string State, int Percent = 0, string? Message = null );
+
+    /// <summary>
+    /// Processes videos one at a time in the background using ffmpeg: extracts embedded subtitles with their fonts
+    /// and, on request, converts the video to a browser-friendly MP4. Source files are only read.
+    /// </summary>
+    public class MediaProcessor( IServiceScopeFactory scopes, MediaStorage storage, IConfiguration configuration, ILogger<MediaProcessor> logger ) : BackgroundService
+    {
+        private record Job( int EpisodeId, bool Convert );
+
+        private static readonly HashSet<string> TextSubtitles = new() { "ass", "ssa", "subrip", "srt", "webvtt", "mov_text", "text" };
+
+        private readonly Channel<Job> _queue = Channel.CreateUnbounded<Job>();
+        private readonly ConcurrentDictionary<int, MediaJobStatus> _conversions = new();
+
+        public void QueueSubtitles( int episodeId ) => _queue.Writer.TryWrite( new Job( episodeId, false ) );
+
+        /// <summary>Queues a conversion unless one is already waiting or running.</summary>
+        public void QueueConversion( int episodeId )
+        {
+            var waiting = new MediaJobStatus( "waiting" );
+            MediaJobStatus current = _conversions.AddOrUpdate( episodeId, waiting, ( _, old ) => old.State is "waiting" or "running" ? old : waiting );
+            if( ReferenceEquals( current, waiting ) )
+            {
+                _queue.Writer.TryWrite( new Job( episodeId, true ) );
+            }
+        }
+
+        public MediaJobStatus GetStatus( int episodeId ) =>
+            _conversions.TryGetValue( episodeId, out MediaJobStatus? status ) ? status
+                : File.Exists( storage.GetConvertedPath( episodeId ) ) ? new MediaJobStatus( "done", 100 )
+                : new MediaJobStatus( "none" );
+
+        protected override async Task ExecuteAsync( CancellationToken stoppingToken )
+        {
+            await foreach( Job job in _queue.Reader.ReadAllAsync( stoppingToken ) )
+            {
+                try
+                {
+                    await ProcessAsync( job, stoppingToken );
+                }
+                catch( OperationCanceledException ) when( stoppingToken.IsCancellationRequested )
+                {
+                    return;
+                }
+                catch( Exception ex )
+                {
+                    logger.LogError( ex, "Processing of episode {EpisodeId} failed.", job.EpisodeId );
+                    if( job.Convert )
+                    {
+                        string message = ex is Win32Exception ? "Na serveru chybí ffmpeg." : "Převod se nepovedl, podrobnosti jsou v logu.";
+                        _conversions[job.EpisodeId] = new MediaJobStatus( "failed", 0, message );
+                    }
+                }
+            }
+        }
+
+        private async Task ProcessAsync( Job job, CancellationToken token )
+        {
+            await using AsyncServiceScope scope = scopes.CreateAsyncScope();
+            var context = scope.ServiceProvider.GetRequiredService<AnimeDbContext>();
+            AnimeEpisodeModel? episode = await context.Episodes.Include( e => e.Subtitles ).FirstOrDefaultAsync( e => e.Id == job.EpisodeId, token );
+            string? source = episode?.VideoPath == null ? null : storage.GetVideoPath( episode.Id, episode.VideoPath, episode.VideoType );
+            if( episode == null || !File.Exists( source ) )
+            {
+                if( job.Convert )
+                {
+                    _conversions[job.EpisodeId] = new MediaJobStatus( "failed", 0, "Soubor s videem nebyl nalezen." );
+                }
+                return;
+            }
+
+            if( job.Convert )
+            {
+                _conversions[job.EpisodeId] = new MediaJobStatus( "running" );
+            }
+
+            using JsonDocument info = JsonDocument.Parse( await RunAsync( "ffprobe",
+                ["-v", "error", "-show_streams", "-show_format", "-of", "json", source], null, token ) );
+            List<JsonElement> streams = info.RootElement.TryGetProperty( "streams", out JsonElement list ) ? list.EnumerateArray().ToList() : [];
+
+            try
+            {
+                await ExtractSubtitlesAsync( context, episode, source, streams, token );
+            }
+            catch( Exception ex ) when( job.Convert && ex is not OperationCanceledException )
+            {
+                // Vadné titulky nesmí zabránit převodu videa
+                logger.LogWarning( ex, "Subtitles of episode {EpisodeId} could not be extracted.", episode.Id );
+            }
+
+            if( job.Convert )
+            {
+                await ConvertAsync( episode.Id, source, streams, info.RootElement, token );
+                _conversions[job.EpisodeId] = new MediaJobStatus( "done", 100 );
+            }
+        }
+
+        private async Task ExtractSubtitlesAsync( AnimeDbContext context, AnimeEpisodeModel episode, string source, List<JsonElement> streams, CancellationToken token )
+        {
+            List<JsonElement> missing = streams
+                .Where( s => Text( s, "codec_type" ) == "subtitle" && TextSubtitles.Contains( Text( s, "codec_name" ) ) )
+                .Where( s => !episode.Subtitles.Any( e => e.Path == SubtitleName( s ) ) )
+                .ToList();
+            if( missing.Count == 0 )
+            {
+                return;
+            }
+
+            string directory = Path.Combine( storage.RootPath, episode.Id.ToString(), "subtitle" );
+            string fonts = storage.GetFontsPath( episode.Id );
+            Directory.CreateDirectory( directory );
+            Directory.CreateDirectory( fonts );
+
+            // Vše jedním průchodem, soubor se z disku čte jen jednou. Názvy příloh se záměrně nepřebírají z videa.
+            var arguments = new List<string> { "-v", "error", "-nostdin", "-y" };
+            foreach( JsonElement font in streams.Where( IsFont ) )
+            {
+                int index = Index( font );
+                arguments.AddRange( [$"-dump_attachment:{index}", Path.Combine( fonts, $"{index}{FontExtension( font )}" )] );
+            }
+            arguments.AddRange( ["-i", source] );
+            foreach( JsonElement subtitle in missing )
+            {
+                string codec = Text( subtitle, "codec_name" ) is "ass" or "ssa" ? "copy" : "ass";
+                arguments.AddRange( ["-map", $"0:{Index( subtitle )}", "-c:s", codec, "-f", "ass", Path.Combine( directory, SubtitleName( subtitle ) )] );
+            }
+            await RunAsync( "ffmpeg", arguments, null, token );
+
+            foreach( JsonElement subtitle in missing )
+            {
+                string language = subtitle.TryGetProperty( "tags", out JsonElement tags ) ? Text( tags, "language" ) : "";
+                episode.Subtitles.Add( new SubtitleModel { Language = MediaStorage.NormalizeLanguage( language ), Path = SubtitleName( subtitle ) } );
+            }
+            await context.SaveChangesAsync( token );
+        }
+
+        private async Task ConvertAsync( int episodeId, string source, List<JsonElement> streams, JsonElement info, CancellationToken token )
+        {
+            JsonElement video = streams.FirstOrDefault( s => Text( s, "codec_type" ) == "video" && !IsCover( s ) );
+            if( video.ValueKind == JsonValueKind.Undefined )
+            {
+                throw new InvalidOperationException( "The file has no video stream." );
+            }
+            JsonElement audio = streams.FirstOrDefault( s => Text( s, "codec_type" ) == "audio" );
+
+            // 10bitové H.264, časté u anime, prohlížeče nepřehrají, proto nestačí kontrolovat jen kodek
+            bool copyVideo = Text( video, "codec_name" ) == "h264" && Text( video, "pix_fmt" ) is ("yuv420p" or "yuvj420p");
+            string target = storage.GetConvertedPath( episodeId );
+            string temporary = Path.Combine( storage.TempPath, $"convert_{episodeId}.mp4" );
+            Directory.CreateDirectory( Path.GetDirectoryName( target )! );
+
+            var arguments = new List<string> { "-v", "error", "-nostdin", "-y", "-progress", "pipe:1", "-i", source, "-map", $"0:{Index( video )}" };
+            arguments.AddRange( copyVideo
+                ? ["-c:v", "copy"]
+                : ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2"] );
+            if( audio.ValueKind != JsonValueKind.Undefined )
+            {
+                arguments.AddRange( ["-map", $"0:{Index( audio )}"] );
+                arguments.AddRange( Text( audio, "codec_name" ) == "aac" ? ["-c:a", "copy"] : ["-c:a", "aac", "-b:a", "192k", "-ac", "2"] );
+            }
+            arguments.AddRange( ["-map_metadata", "-1", "-map_chapters", "-1", "-movflags", "+faststart", temporary] );
+
+            double duration = info.TryGetProperty( "format", out JsonElement format )
+                && double.TryParse( Text( format, "duration" ), NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds ) ? seconds : 0;
+            try
+            {
+                await RunAsync( "ffmpeg", arguments, line =>
+                {
+                    if( duration > 0 && line.StartsWith( "out_time_us=" ) && long.TryParse( line["out_time_us=".Length..], out long position ) )
+                    {
+                        _conversions[episodeId] = new MediaJobStatus( "running", (int)Math.Clamp( position / 10_000 / duration, 0, 99 ) );
+                    }
+                }, token );
+                File.Move( temporary, target, true );
+            }
+            finally
+            {
+                File.Delete( temporary );
+            }
+        }
+
+        private async Task<string> RunAsync( string tool, IEnumerable<string> arguments, Action<string>? onLine, CancellationToken token )
+        {
+            string? folder = configuration["Ffmpeg:Folder"];
+            var start = new ProcessStartInfo( string.IsNullOrWhiteSpace( folder ) ? tool : Path.Combine( folder, tool ) )
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            foreach( string argument in arguments )
+            {
+                start.ArgumentList.Add( argument );
+            }
+
+            using Process process = Process.Start( start )!;
+            try
+            {
+                Task<string> errors = process.StandardError.ReadToEndAsync( token );
+                var output = new System.Text.StringBuilder();
+                while( await process.StandardOutput.ReadLineAsync( token ) is string line )
+                {
+                    if( onLine == null )
+                    {
+                        output.AppendLine( line );
+                    }
+                    else
+                    {
+                        onLine( line );
+                    }
+                }
+                await process.WaitForExitAsync( token );
+                if( process.ExitCode != 0 )
+                {
+                    throw new InvalidOperationException( $"{tool} failed ({process.ExitCode}): {await errors}" );
+                }
+                return output.ToString();
+            }
+            catch
+            {
+                if( !process.HasExited )
+                {
+                    process.Kill( true );
+                }
+                throw;
+            }
+        }
+
+        private static string SubtitleName( JsonElement stream ) => $"embedded_{Index( stream )}.ass";
+
+        private static int Index( JsonElement stream ) => stream.GetProperty( "index" ).GetInt32();
+
+        private static string Text( JsonElement element, string name ) =>
+            element.TryGetProperty( name, out JsonElement value ) && value.ValueKind == JsonValueKind.String ? value.GetString()! : "";
+
+        private static bool IsCover( JsonElement stream ) =>
+            stream.TryGetProperty( "disposition", out JsonElement disposition )
+            && disposition.TryGetProperty( "attached_pic", out JsonElement cover ) && cover.GetInt32() == 1;
+
+        private static bool IsFont( JsonElement stream ) => Text( stream, "codec_type" ) == "attachment" && FontExtension( stream ) != "";
+
+        private static string FontExtension( JsonElement stream )
+        {
+            string codec = Text( stream, "codec_name" );
+            string name = stream.TryGetProperty( "tags", out JsonElement tags ) ? Path.GetExtension( Text( tags, "filename" ) ).ToLowerInvariant() : "";
+            return name is ".ttf" or ".otf" or ".ttc" ? name : codec switch { "ttf" => ".ttf", "otf" => ".otf", _ => "" };
+        }
+    }
+}

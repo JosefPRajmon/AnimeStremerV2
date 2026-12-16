@@ -153,7 +153,8 @@
         video.currentTime = pos * video.duration;
     });
 
-    function subtitles(subtitleId) {
+    async function subtitles(subtitleId) {
+        const fonts = await fetch(`/subtitleFonts?id=${subtitleId}`).then(r => r.ok ? r.json() : []).catch(() => []);
         if (window.octopusInstance) {
             window.octopusInstance.dispose();
         }
@@ -161,6 +162,7 @@
         var options = {
             video: document.getElementById('player'),
             subUrl: `${window.location.origin}/subtitles?id=${subtitleId}`,
+            fonts: fonts.map(font => window.location.origin + font),
             debug: false,
             workerUrl: `${window.location.origin}/js/subtitles-octopus-worker.js`
         };

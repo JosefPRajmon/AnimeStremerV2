@@ -77,7 +77,14 @@
                                 <img src="@(ViewData["baseUrl"])@episode.EpisodeIcon" style="height:30vh;display: block; margin-left: auto; margin-right: auto;" alt="Anime Icon" /><br />
                                 <p class="episode-name">@episode.Name  (@episode.Season : @episode.EpisodeNumber)</p>
                             </div>
-                            <a href="@(ViewData["baseUrl"])Episode/Edit/@(episode.Id)">Edit  (@episode.Season : @episode.EpisodeNumber)</a>
+                            @if (User.IsInRole("Admin") || User.IsInRole("ContentCreator") || User.IsInRole("SubtitleCreator"))
+                            {
+                                <a href="@(ViewData["baseUrl"])Episode/Edit/@(episode.Id)">Edit  (@episode.Season : @episode.EpisodeNumber)</a>
+                                @if (episode.VideoPath != null)
+                                {
+                                    <button type="button" class="btn btn-secondary btn-sm" onclick="convertEpisode(@(episode.Id), this)">Nefunguje? Zkusit převést</button>
+                                }
+                            }
                         }
                         else
                         {
@@ -94,6 +101,7 @@
     </div>
 </div>
 
+@Html.AntiForgeryToken()
 <div>
     @if (User.IsInRole("Admin")||User.IsInRole("ContentCreator"))
     {
@@ -104,6 +112,28 @@
 
 @section Scripts {
     @await Html.PartialAsync("Components/VideoPlayer/JsScripts")
+    <script>
+        async function convertEpisode(id, button) {
+            button.disabled = true;
+            const labels = { waiting: "Čeká ve frontě…", done: "Převedeno, zkuste přehrát" };
+            try {
+                const token = document.querySelector('input[name="__RequestVerificationToken"]').value;
+                let response = await fetch(`/Episode/Convert/${id}`, { method: "POST", headers: { "RequestVerificationToken": token } });
+                while (true) {
+                    if (!response.ok) throw new Error("Převod se nepodařilo spustit.");
+                    const status = await response.json();
+                    button.textContent = status.state === "running" ? `Převádím ${status.percent} %`
+                        : status.state === "failed" ? status.message : labels[status.state];
+                    if (status.state === "done" || status.state === "failed" || status.state === "none") break;
+                    await new Promise(resolve => setTimeout(resolve, 2000));
+                    response = await fetch(`/Episode/ConvertStatus/${id}`);
+                }
+            } catch (error) {
+                button.textContent = error.message;
+            }
+            button.disabled = false;
+        }
+    </script>
     <script>
         document.addEventListener('DOMContentLoaded', function () {
             const trailerVideo = document.getElementById('trailerVideo');

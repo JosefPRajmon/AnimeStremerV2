@@ -15,7 +15,5 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build Docker image
         run: docker build -t animeplayer .
-      - name: Start and check the application
-        run: |
-          docker run -d --name app -p 8080:8080 animeplayer
-          curl --fail --silent --show-error --retry 15 --retry-delay 2 --retry-all-errors -o /dev/null http://localhost:8080/ || { docker logs app; exit 1; }
+      - name: Test import, subtitles and conversion
+        run: bash .github/media-test.sh

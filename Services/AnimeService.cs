@@ -128,8 +128,11 @@ namespace AnimePlayerV2.Services
         }
         public async Task RemoveAnimeAsync( AnimeModel anime )
         {
+            List<AnimeEpisodeModel> episodes = await _context.Episodes.Where( e => e.AnimeId == anime.Id ).ToListAsync();
+            _context.Episodes.RemoveRange( episodes );
             _context.Animes.Remove( anime );
             await _context.SaveChangesAsync();
+            episodes.ForEach( e => _storage.DeleteGenerated( e.Id ) );
         }
     }
 }

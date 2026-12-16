@@ -11,13 +11,15 @@ namespace AnimePlayerV2.Services
 
         private readonly AnimeDbContext _context;
         private readonly MediaStorage _storage;
+        private readonly MediaProcessor _processor;
         public AnimeService _animeService { get; set; }
 
-        public EpisodeService( AnimeDbContext context, MediaStorage storage, AnimeService animeService )
+        public EpisodeService( AnimeDbContext context, MediaStorage storage, AnimeService animeService, MediaProcessor processor )
         {
 
             _context = context;
             _storage = storage;
+            _processor = processor;
 
             _animeService = animeService;
         }
@@ -67,6 +69,7 @@ namespace AnimePlayerV2.Services
         {
             _context.Episodes.Remove( episode );
             await _context.SaveChangesAsync();
+            _storage.DeleteGenerated( episode.Id );
         }
         public async Task SaveFileChunkAsync( IFormFile chunk, int chunkIndex, int totalChunks, int id, string fileType, string? language = null )
         {
@@ -109,6 +112,9 @@ namespace AnimePlayerV2.Services
 
             if( fileType == "video" )
             {
+                _storage.DeleteGenerated( episode.Id );
+                await _context.Entry( episode ).Collection( e => e.Subtitles ).LoadAsync();
+                episode.Subtitles.RemoveAll( s => s.Path.StartsWith( "embedded_" ) );
                 // Ukládá se jen název, aby šla složka s médii přesunout
                 episode.VideoType = Path.GetExtension( fileName );
                 episode.VideoPath = Path.GetFileNameWithoutExtension( fileName );
@@ -134,6 +140,10 @@ namespace AnimePlayerV2.Services
             }
 
             await _context.SaveChangesAsync();
+            if( fileType == "video" )
+            {
+                _processor.QueueSubtitles( episode.Id );
+            }
             return fileType;
         }
         public async Task<AnimeEpisodeModel> AutoCreateNameAsync( string nameAutoCreateString, AnimeEpisodeModel episode )

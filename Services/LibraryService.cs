@@ -10,7 +10,7 @@ namespace AnimePlayerV2.Services
     /// <summary>
     /// Imports an existing video library (one folder = one series). The files stay where they are and are never modified.
     /// </summary>
-    public partial class LibraryService( AnimeDbContext context, MediaStorage storage )
+    public partial class LibraryService( AnimeDbContext context, MediaStorage storage, MediaProcessor processor )
     {
         private static readonly EnumerationOptions Recursive = new() { RecurseSubdirectories = true, IgnoreInaccessible = true, MaxRecursionDepth = 4 };
         private static readonly EnumerationOptions TopOnly = new() { IgnoreInaccessible = true };
@@ -66,13 +66,14 @@ namespace AnimePlayerV2.Services
             }
 
             var lastEpisode = existing.GroupBy( e => e.Season ).ToDictionary( g => g.Key, g => g.Max( e => e.EpisodeNumber ) );
+            var added = new List<AnimeEpisodeModel>();
             foreach( string video in newVideos )
             {
                 (int season, int? parsedNumber) = ParseEpisode( video );
                 int number = parsedNumber ?? lastEpisode.GetValueOrDefault( season ) + 1;
                 lastEpisode[season] = Math.Max( number, lastEpisode.GetValueOrDefault( season ) );
 
-                context.Episodes.Add( new AnimeEpisodeModel
+                added.Add( new AnimeEpisodeModel
                 {
                     AnimeId = anime.Id,
                     Name = Path.GetFileNameWithoutExtension( video ),
@@ -82,8 +83,10 @@ namespace AnimePlayerV2.Services
                     Subtitles = FindSubtitles( video, userId )
                 } );
             }
+            context.Episodes.AddRange( added );
             await context.SaveChangesAsync();
             await transaction.CommitAsync();
+            added.ForEach( e => processor.QueueSubtitles( e.Id ) );
             return newVideos.Count;
         }
 
@@ -137,21 +140,12 @@ namespace AnimePlayerV2.Services
                     || n.StartsWith( baseName + ".", StringComparison.OrdinalIgnoreCase ) ) )
                 .Select( f => new SubtitleModel
                 {
-                    Language = GetLanguage( Path.GetFileNameWithoutExtension( f )[baseName.Length..] ),
+                    Language = MediaStorage.NormalizeLanguage( Path.GetFileNameWithoutExtension( f )[baseName.Length..].TrimStart( '.' ) ),
                     Path = MediaStorage.LibraryPrefix + Path.GetRelativePath( storage.LibraryPath!, f ).Replace( '\\', '/' ),
                     UplouderId = userId
                 } )
                 .ToList();
         }
-
-        private static string GetLanguage( string suffix ) => suffix.TrimStart( '.' ).ToLowerInvariant() switch
-        {
-            "cs" or "cz" or "cze" or "ces" => "cs",
-            "en" or "eng" => "envb",
-            "ja" or "jp" or "jpn" => "ja",
-            "" => "neznámý",
-            string other => other
-        };
 
         private static string FolderPrefix( string folder ) => $"{MediaStorage.LibraryPrefix}{folder}/";
 

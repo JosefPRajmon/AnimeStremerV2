@@ -27,6 +27,8 @@ builder.Services.AddSingleton<MediaStorage>();
 builder.Services.AddScoped<AnimeService>();
 builder.Services.AddScoped<EpisodeService>();
 builder.Services.AddScoped<LibraryService>();
+builder.Services.AddSingleton<MediaProcessor>();
+builder.Services.AddHostedService( services => services.GetRequiredService<MediaProcessor>() );
 
 // Klíče pro přihlašovací cookies musí přežít restart kontejneru
 string? keysPath = builder.Configuration["DataProtection:KeysPath"];
@@ -126,7 +128,8 @@ app.MapGet( "/video", async ( int id, AnimeDbContext dbContext ) =>
         return Results.NotFound();
     }
 
-    string path = media.GetVideoPath( id, episode.VideoPath, episode.VideoType );
+    string converted = media.GetConvertedPath( id );
+    string path = File.Exists( converted ) ? converted : media.GetVideoPath( id, episode.VideoPath, episode.VideoType );
     return File.Exists( path )
         ? Results.File( path, MediaStorage.GetVideoContentType( path ), enableRangeProcessing: true )
         : Results.NotFound();
@@ -148,6 +151,22 @@ app.MapGet( "/subtitles", async ( int id, AnimeDbContext dbContext ) =>
 
     string path = media.GetSubtitlePath( subtitle.AnimeEpisodeModelId, subtitle.Path );
     return File.Exists( path ) ? Results.File( path, "text/plain" ) : Results.NotFound();
+} ).RequireAuthorization();
+
+// Písma přibalená ve videu, bez nich by se stylované titulky vykreslily náhradním písmem
+app.MapGet( "/subtitleFonts", async ( int id, AnimeDbContext dbContext ) =>
+{
+    var subtitle = await dbContext.Subtitles.FirstOrDefaultAsync( s => s.Id == id );
+    string directory = media.GetFontsPath( subtitle?.AnimeEpisodeModelId ?? 0 );
+    return Results.Json( subtitle == null || !Directory.Exists( directory )
+        ? []
+        : Directory.GetFiles( directory ).Select( f => $"/subtitleFont?episodeId={subtitle.AnimeEpisodeModelId}&name={Path.GetFileName( f )}" ).ToArray() );
+} ).RequireAuthorization();
+
+app.MapGet( "/subtitleFont", ( int episodeId, string name ) =>
+{
+    string path = Path.Combine( media.GetFontsPath( episodeId ), MediaStorage.GetFileName( name ) );
+    return File.Exists( path ) ? Results.File( path, "application/octet-stream" ) : Results.NotFound();
 } ).RequireAuthorization();
 
 app.MapGet( "/saveProgress", async ( HttpContext context, AnimeDbContext dbContext ) =>

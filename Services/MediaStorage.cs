@@ -72,6 +72,32 @@ namespace AnimePlayerV2.Services
         public string GetSubtitlePath( int episodeId, string subtitlePath ) =>
             GetLibraryPath( subtitlePath ) ?? Path.Combine( RootPath, episodeId.ToString(), "subtitle", GetFileName( subtitlePath ) );
 
+        /// <summary>Converted copy of the video; when it exists, it is played instead of the original.</summary>
+        public string GetConvertedPath( int episodeId ) => Path.Combine( RootPath, episodeId.ToString(), "converted", "video.mp4" );
+
+        public string GetFontsPath( int episodeId ) => Path.Combine( RootPath, episodeId.ToString(), "fonts" );
+
+        /// <summary>Removes files generated from the video. Originals are kept.</summary>
+        public void DeleteGenerated( int episodeId )
+        {
+            foreach( string directory in new[] { Path.GetDirectoryName( GetConvertedPath( episodeId ) )!, GetFontsPath( episodeId ) } )
+            {
+                if( Directory.Exists( directory ) )
+                {
+                    Directory.Delete( directory, true );
+                }
+            }
+        }
+
+        public static string NormalizeLanguage( string language ) => language.Trim().ToLowerInvariant() switch
+        {
+            "cs" or "cz" or "cze" or "ces" => "cs",
+            "en" or "eng" => "envb",
+            "ja" or "jp" or "jpn" => "ja",
+            "" or "und" => "neznámý",
+            string other => other
+        };
+
         private string? GetLibraryPath( string storedPath )
         {
             if( LibraryPath == null || !storedPath.StartsWith( LibraryPrefix, StringComparison.Ordinal ) )

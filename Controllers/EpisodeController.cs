@@ -210,6 +210,26 @@ namespace AnimeStreamerV2.Controllers
         }
 
         /// <summary>
+        /// Queues a conversion of the video to a format that every browser can play.
+        /// </summary>
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> Convert( int id, [FromServices] MediaProcessor processor )
+        {
+            if( await _episodeService.GetEpisodeByIDAsync( id ) == null )
+            {
+                return NotFound();
+            }
+            processor.QueueConversion( id );
+            return Json( processor.GetStatus( id ) );
+        }
+
+        /// <summary>
+        /// Returns the state of the conversion.
+        /// </summary>
+        public IActionResult ConvertStatus( int id, [FromServices] MediaProcessor processor ) => Json( processor.GetStatus( id ) );
+
+        /// <summary>
         /// Displays the confirmation page for deleting an episode.
         /// </summary>
         /// <param name="id">The ID of the episode to delete.</param>
