@@ -24,6 +24,10 @@ namespace AnimePlayerV2.Services
 
         private readonly Channel<Job> _queue = Channel.CreateUnbounded<Job>();
         private readonly ConcurrentDictionary<int, MediaJobStatus> _conversions = new();
+        private volatile bool _working;
+
+        /// <summary>Number of videos waiting for processing, including the current one.</summary>
+        public int Remaining => _queue.Reader.Count + ( _working ? 1 : 0 );
 
         public void QueueSubtitles( int episodeId ) => _queue.Writer.TryWrite( new Job( episodeId, false ) );
 
@@ -48,6 +52,7 @@ namespace AnimePlayerV2.Services
             await QueueUnfinishedAsync( stoppingToken );
             await foreach( Job job in _queue.Reader.ReadAllAsync( stoppingToken ) )
             {
+                _working = true;
                 try
                 {
                     await ProcessAsync( job, stoppingToken );
@@ -65,6 +70,7 @@ namespace AnimePlayerV2.Services
                         _conversions[job.EpisodeId] = new MediaJobStatus( "failed", 0, message );
                     }
                 }
+                _working = false;
             }
         }
 

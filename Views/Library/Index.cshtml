@@ -3,18 +3,30 @@
     ViewData["Title"] = "Library";
     string path = (string)ViewData["Path"]!;
     string? current = (string?)ViewData["Current"];
+    var progress = (AnimePlayerV2.Services.LibraryProgress)ViewData["Progress"]!;
 }
 
 <h1>Knihovna</h1>
-@if (TempData["Message"] is string message)
+@if (progress.Error != null)
 {
-    <p class="alert alert-info">@message</p>
+    <p class="alert alert-danger">@progress.Error</p>
 }
+else if (!progress.Running && progress.Finished != null)
+{
+    <p class="alert alert-success">Import dokončen, přidáno epizod: @progress.Added. Nové díly se budou přidávat samy.</p>
+}
+<div id="importPanel" class="alert alert-info" role="status" hidden="@(!progress.Running)">
+    <strong id="importTitle">Import běží…</strong>
+    <progress id="importBar" style="width:100%;height:1.5rem"></progress>
+    <div id="importText">Procházím složky…</div>
+    <small>Stránku můžete zavřít, import poběží dál.</small>
+</div>
+<p id="backgroundText" class="alert alert-info" role="status" hidden></p>
 @if (ViewData["Configured"] is not true)
 {
     <p>Složka s knihovnou není připojená (Library:RootPath).</p>
 }
-else
+else if (!progress.Running)
 {
     <p>
         Otevřená složka: <strong>/@path</strong>
@@ -34,7 +46,7 @@ else
     else
     {
         <p>Otevřete složku, ve které máte jednotlivé série, a klikněte na tlačítko. Složky, které nechcete, odškrtněte. Soubory zůstanou na svém místě.</p>
-        <form asp-action="Import" method="post">
+        <form asp-action="Import" method="post" id="importForm">
             <input type="hidden" name="path" value="@path" />
             <button type="submit" class="btn btn-anime">Anime mám zde, importovat</button>
             <table class="table">
@@ -66,4 +78,69 @@ else
             </table>
         </form>
     }
+}
+
+@section Scripts {
+    <script>
+        (function () {
+            const panel = document.getElementById("importPanel");
+            const title = document.getElementById("importTitle");
+            const bar = document.getElementById("importBar");
+            const text = document.getElementById("importText");
+            const background = document.getElementById("backgroundText");
+            let running = @(progress.Running ? "true" : "false");
+
+            // Odezva hned po kliknutí, u velkých složek trvá otevření déle
+            function showWaiting(message) {
+                title.textContent = message;
+                text.textContent = "Čekejte prosím…";
+                panel.hidden = false;
+                window.scrollTo({ top: 0 });
+            }
+            document.getElementById("importForm")?.addEventListener("submit", event => {
+                event.target.querySelector("button").disabled = true;
+                showWaiting("Spouštím import…");
+            });
+            document.querySelectorAll("a[href*='/Library?path=']").forEach(link =>
+                link.addEventListener("click", event => {
+                    if (!event.ctrlKey && !event.metaKey && !event.shiftKey) showWaiting("Načítám složku…");
+                }));
+            window.addEventListener("pageshow", event => { if (event.persisted) location.reload(); });
+
+            async function refresh() {
+                let delay = 5000;
+                try {
+                    const response = await fetch("/Library/Status", { cache: "no-store" });
+                    if (response.redirected) { location.reload(); return; }
+                    const status = await response.json();
+                    const work = status.import;
+                    if (work.running) {
+                        running = true;
+                        delay = 1000;
+                        panel.hidden = false;
+                        title.textContent = "Import běží…";
+                        if (work.total > 0) {
+                            bar.max = work.total;
+                            bar.value = work.done;
+                            text.textContent = `Série ${Math.min(work.done + 1, work.total)} z ${work.total}${work.series ? ": " + work.series : ""} · přidáno epizod: ${work.added}`;
+                        }
+                    } else if (running) {
+                        location.href = "/Library";
+                        return;
+                    }
+
+                    const parts = [];
+                    if (status.covers) parts.push(`obaly sérií: ${status.covers}`);
+                    if (status.thumbnails) parts.push(`náhledy dílů: ${status.thumbnails}`);
+                    if (status.subtitles) parts.push(`videa ke kontrole titulků: ${status.subtitles}`);
+                    background.hidden = parts.length === 0 && !status.artwork;
+                    background.textContent = parts.length ? `Na pozadí zbývá – ${parts.join(", ")}. Přehrávat už můžete.` : "Připravuji obrázky…";
+                } catch {
+                    text.textContent = "Spojení se serverem se přerušilo, zkouším to znovu…";
+                }
+                setTimeout(refresh, delay);
+            }
+            refresh();
+        })();
+    </script>
 }

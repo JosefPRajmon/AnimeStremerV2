@@ -24,6 +24,14 @@ namespace AnimePlayerV2.Services
         private readonly SemaphoreSlim _wake = new( 0, 1 );
         private readonly Dictionary<string, DateTime> _failed = [];
 
+        private volatile bool _working;
+        private int _covers;
+        private int _thumbnails;
+
+        public bool Working => _working || _wake.CurrentCount > 0;
+        public int RemainingCovers => _covers;
+        public int RemainingThumbnails => _thumbnails;
+
         /// <summary>Starts the next round without waiting for the timer.</summary>
         public void Wake()
         {
@@ -42,8 +50,12 @@ namespace AnimePlayerV2.Services
             await Task.Yield();
             while( !stoppingToken.IsCancellationRequested )
             {
+                _working = true;
                 await RunStepAsync( AddCoversAsync, stoppingToken );
+                _covers = 0;
                 await RunStepAsync( AddThumbnailsAsync, stoppingToken );
+                _thumbnails = 0;
+                _working = false;
                 await _wake.WaitAsync( TimeSpan.FromHours( 1 ), stoppingToken );
             }
         }
@@ -71,8 +83,11 @@ namespace AnimePlayerV2.Services
 
             bool download = configuration.GetValue( "Library:DownloadCovers", true );
             using var client = new HttpClient( new HttpClientHandler { AllowAutoRedirect = false } ) { Timeout = TimeSpan.FromSeconds( 30 ), MaxResponseContentBufferSize = MaxCoverSize };
-            foreach( var anime in missing.Where( a => a.Video != null && CanTry( $"anime{a.Id}" ) ) )
+            var waiting = missing.Where( a => a.Video != null && CanTry( $"anime{a.Id}" ) ).ToList();
+            for( int i = 0; i < waiting.Count; i++ )
             {
+                var anime = waiting[i];
+                _covers = waiting.Count - i;
                 (byte[] Content, string Extension)? cover = await FindLocalCoverAsync( anime.Id, anime.Video!, token );
                 if( cover == null && download )
                 {
@@ -154,8 +169,16 @@ namespace AnimePlayerV2.Services
                 .Where( e => e.EpisodeIcon == null && e.VideoPath != null )
                 .OrderBy( e => e.AnimeId ).ThenBy( e => e.Season ).ThenBy( e => e.EpisodeNumber )
                 .ToListAsync( token );
-            foreach( AnimeEpisodeModel episode in episodes.Where( e => CanTry( $"episode{e.Id}" ) ) )
+            episodes.RemoveAll( e => !CanTry( $"episode{e.Id}" ) );
+            for( int i = 0; i < episodes.Count; i++ )
             {
+                // Obaly nově přidaných sérií mají přednost před náhledy dílů
+                if( _wake.CurrentCount > 0 )
+                {
+                    return;
+                }
+                AnimeEpisodeModel episode = episodes[i];
+                _thumbnails = episodes.Count - i;
                 string source = storage.GetVideoPath( episode.Id, episode.VideoPath!, episode.VideoType );
                 try
                 {

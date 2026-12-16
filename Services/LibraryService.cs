@@ -29,7 +29,6 @@ namespace AnimePlayerV2.Services
 
         private static readonly EnumerationOptions Recursive = new() { RecurseSubdirectories = true, IgnoreInaccessible = true, MaxRecursionDepth = 4 };
         private static readonly EnumerationOptions TopOnly = new() { IgnoreInaccessible = true };
-        private static readonly SemaphoreSlim ImportLock = new( 1, 1 );
         private static readonly string[] UnsortedFolders = ["download", "downloads", "roztřídit", "roztridit", "podklady"];
 
         private string SettingsPath => Path.Combine( storage.RootPath, "library.json" );
@@ -67,54 +66,42 @@ namespace AnimePlayerV2.Services
         }
 
         /// <summary>Remembers the chosen folder and imports everything in it except the excluded subfolders.</summary>
-        public async Task<int> SelectAsync( string root, IEnumerable<string> selected, string userId )
+        public Task<int> SelectAsync( string root, IEnumerable<string> selected, string userId, Action<LibraryProgress> report, CancellationToken token )
         {
-            await ImportLock.WaitAsync();
-            try
+            var settings = new LibrarySettings
             {
-                var settings = new LibrarySettings
-                {
-                    Folder = root,
-                    UserId = userId,
-                    Excluded = GetFolderNames( root ).Except( selected ).ToHashSet(),
-                    Processed = GetSettings()?.Processed ?? []
-                };
-                SaveSettings( settings );
-                return await ImportAsync( settings, false );
-            }
-            finally
-            {
-                ImportLock.Release();
-            }
+                Folder = root,
+                UserId = userId,
+                Excluded = GetFolderNames( root ).Except( selected ).ToHashSet(),
+                Processed = GetSettings()?.Processed ?? []
+            };
+            SaveSettings( settings );
+            return ImportAsync( settings, false, report, token );
         }
 
         /// <summary>Imports files added since the last scan.</summary>
-        public async Task<int> ScanAsync()
+        public async Task<int> ScanAsync( Action<LibraryProgress> report, CancellationToken token )
         {
-            await ImportLock.WaitAsync();
-            try
-            {
-                LibrarySettings? settings = GetSettings();
-                return settings == null || FindFolder( settings.Folder ) == null ? 0 : await ImportAsync( settings, true );
-            }
-            finally
-            {
-                ImportLock.Release();
-            }
+            LibrarySettings? settings = GetSettings();
+            return settings == null || FindFolder( settings.Folder ) == null ? 0 : await ImportAsync( settings, true, report, token );
         }
 
-        private async Task<int> ImportAsync( LibrarySettings settings, bool automatic )
+        private async Task<int> ImportAsync( LibrarySettings settings, bool automatic, Action<LibraryProgress> report, CancellationToken token )
         {
             List<AnimeEpisodeModel> imported = await GetImportedAsync();
             HashSet<string> known = imported.Select( e => e.VideoPath! ).ToHashSet( StringComparer.Ordinal );
-            var added = new List<AnimeEpisodeModel>();
+            int count = 0;
+            int done = 0;
 
             // "Overlord 1s" a "Overlord 2s" jsou sezóny jedné série
             var series = GetFolderNames( settings.Folder )
                 .Where( n => !settings.Excluded.Contains( n ) )
-                .GroupBy( n => GetSeriesName( settings.Folder, n ), StringComparer.OrdinalIgnoreCase );
+                .GroupBy( n => GetSeriesName( settings.Folder, n ), StringComparer.OrdinalIgnoreCase )
+                .ToList();
             foreach( var group in series )
             {
+                token.ThrowIfCancellationRequested();
+                report( new LibraryProgress( true, done++, series.Count, group.Key, count ) );
                 List<string> all = group.SelectMany( n => FindVideos( settings.Folder, n ) ).ToList();
                 List<string> videos = all
                     .Where( v => !known.Contains( MediaStorage.LibraryPrefix + v ) )
@@ -132,21 +119,21 @@ namespace AnimePlayerV2.Services
                 {
                     anime = new AnimeModel { Name = group.Key, Description = "Importováno z knihovny.", CountryOfOrigin = "Japan", CreaterId = settings.UserId };
                     context.Animes.Add( anime );
-                    await context.SaveChangesAsync();
+                    await context.SaveChangesAsync( token );
                 }
-                added.AddRange( CreateEpisodes( anime.Id, settings, videos, imported.Where( e => e.AnimeId == anime.Id ) ) );
-            }
+                List<AnimeEpisodeModel> added = CreateEpisodes( anime.Id, settings, videos, imported.Where( e => e.AnimeId == anime.Id ) ).ToList();
+                context.Episodes.AddRange( added );
+                await context.SaveChangesAsync( token );
 
-            context.Episodes.AddRange( added );
-            await context.SaveChangesAsync();
-            if( added.Count > 0 )
-            {
-                settings.Processed.UnionWith( added.Select( e => e.VideoPath![MediaStorage.LibraryPrefix.Length..] ) );
+                // Každá série se ukládá zvlášť, aby se objevila hned a přerušený import nezačínal od začátku
+                settings.Processed.UnionWith( videos );
                 SaveSettings( settings );
                 added.ForEach( e => processor.QueueSubtitles( e.Id ) );
                 artwork.Wake();
+                count += added.Count;
             }
-            return added.Count;
+            report( new LibraryProgress( true, series.Count, series.Count, null, count ) );
+            return count;
         }
 
         private IEnumerable<AnimeEpisodeModel> CreateEpisodes( int animeId, LibrarySettings settings, List<string> videos, IEnumerable<AnimeEpisodeModel> existing )
