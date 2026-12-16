@@ -157,6 +157,7 @@
     <script>
         document.addEventListener('DOMContentLoaded', function () {
             const trailerVideo = document.getElementById('trailerVideo');
+            if (!trailerVideo) return;
             const videoContainer = document.querySelector('.video-players-container');
             let isVideoVisible = true;
 

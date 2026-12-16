@@ -142,8 +142,11 @@ app.MapGet( "/video", async ( int id, AnimeDbContext dbContext ) =>
 app.MapGet( "/allSsubtitles", async ( int id, AnimeDbContext dbContext ) =>
     Results.Json( await dbContext.Subtitles
         .Where( s => s.AnimeEpisodeModelId == id )
-        .Select( s => new { s.Id, s.Language } )
+        .Select( s => new { s.Id, s.Language, s.Version } )
         .ToListAsync() ) ).RequireAuthorization();
+
+app.MapGet( "/subtitleState", ( int id, MediaProcessor processor ) =>
+    Results.Json( new { preparing = processor.PrepareSubtitles( id ) } ) ).RequireAuthorization();
 
 app.MapGet( "/subtitles", async ( int id, AnimeDbContext dbContext ) =>
 {

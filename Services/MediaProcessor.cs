@@ -25,6 +25,9 @@ namespace AnimePlayerV2.Services
         private readonly Channel<Job> _queue = Channel.CreateUnbounded<Job>();
         // Převod si vyžádal člověk, nesmí čekat na titulky celé knihovny
         private readonly Channel<Job> _conversionQueue = Channel.CreateUnbounded<Job>();
+        // Právě puštěný díl předběhne zbytek knihovny
+        private readonly Channel<Job> _urgentQueue = Channel.CreateUnbounded<Job>();
+        private readonly ConcurrentDictionary<int, bool> _urgent = new();
         // Čtení velkých souborů po jednom, jinak disk NASu nestíhá obsluhovat stránky a přehrávání
         private readonly SemaphoreSlim _disk = new( 1, 1 );
         private readonly ConcurrentDictionary<int, MediaJobStatus> _conversions = new();
@@ -34,6 +37,21 @@ namespace AnimePlayerV2.Services
         public int Remaining => _queue.Reader.Count + ( _working ? 1 : 0 );
 
         public void QueueSubtitles( int episodeId ) => _queue.Writer.TryWrite( new Job( episodeId, false ) );
+
+        /// <summary>Returns true while the subtitles of the episode are still being extracted and moves it to the front.</summary>
+        public bool PrepareSubtitles( int episodeId )
+        {
+            if( File.Exists( storage.GetProcessedMarkerPath( episodeId ) ) )
+            {
+                return false;
+            }
+            // Hodnota false znamená, že pokus už skončil chybou
+            if( _urgent.TryAdd( episodeId, true ) )
+            {
+                _urgentQueue.Writer.TryWrite( new Job( episodeId, false ) );
+            }
+            return _urgent.GetValueOrDefault( episodeId );
+        }
 
         /// <summary>Queues a conversion unless one is already waiting or running.</summary>
         public void QueueConversion( int episodeId )
@@ -54,7 +72,7 @@ namespace AnimePlayerV2.Services
         protected override async Task ExecuteAsync( CancellationToken stoppingToken )
         {
             await QueueUnfinishedAsync( stoppingToken );
-            await Task.WhenAll( RunQueueAsync( _queue, stoppingToken ), RunQueueAsync( _conversionQueue, stoppingToken ) );
+            await Task.WhenAll( RunQueueAsync( _queue, stoppingToken ), RunQueueAsync( _conversionQueue, stoppingToken ), RunQueueAsync( _urgentQueue, stoppingToken ) );
         }
 
         private async Task RunQueueAsync( Channel<Job> queue, CancellationToken stoppingToken )
@@ -85,6 +103,7 @@ namespace AnimePlayerV2.Services
                 if( !job.Convert )
                 {
                     _working = false;
+                    _urgent.TryUpdate( job.EpisodeId, false, true );
                 }
             }
         }
@@ -165,6 +184,11 @@ namespace AnimePlayerV2.Services
                 return;
             }
 
+            if( !job.Convert && File.Exists( storage.GetProcessedMarkerPath( job.EpisodeId ) ) )
+            {
+                return;
+            }
+
             if( job.Convert )
             {
                 _conversions[job.EpisodeId] = new MediaJobStatus( "running" );
@@ -228,8 +252,10 @@ namespace AnimePlayerV2.Services
 
             foreach( JsonElement subtitle in missing )
             {
-                string language = subtitle.TryGetProperty( "tags", out JsonElement tags ) ? Text( tags, "language" ) : "";
-                episode.Subtitles.Add( new SubtitleModel { Language = MediaStorage.NormalizeLanguage( language ), Path = SubtitleName( subtitle ) } );
+                bool tagged = subtitle.TryGetProperty( "tags", out JsonElement tags );
+                string language = tagged ? Text( tags, "language" ) : "";
+                string title = tagged ? Text( tags, "title" ) : "";
+                episode.Subtitles.Add( new SubtitleModel { Language = MediaStorage.NormalizeLanguage( language ), Path = SubtitleName( subtitle ), Version = title == "" ? "1.0" : title } );
             }
             await context.SaveChangesAsync( token );
         }
