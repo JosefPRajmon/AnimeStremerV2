@@ -1,5 +1,5 @@
 ﻿using AnimeStreamerV2.Models;
-using Microsoft.Build.Framework;
+using System.ComponentModel.DataAnnotations;
 
 namespace AnimePlayerV2.Models
 {

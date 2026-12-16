@@ -21,13 +21,12 @@ namespace AnimeStreamerV2.Controllers
         /// <summary>
         /// Initializes a new instance of the <see cref="AnimeController"/> class.
         /// </summary>
-        /// <param name="context">The database context.</param>
-        /// <param name="environment">The web host environment.</param>
+        /// <param name="animeService">The anime service.</param>
         /// <param name="userManager">The user manager.</param>
-        public AnimeController( AnimeDbContext context, IWebHostEnvironment environment, UserManager<ApplicationUser> userManager )
+        public AnimeController( AnimeService animeService, UserManager<ApplicationUser> userManager )
         {
 
-            _animeService = new AnimeService( context, environment );
+            _animeService = animeService;
             _userManager = userManager;
         }
 
@@ -123,10 +122,14 @@ namespace AnimeStreamerV2.Controllers
             anime.CreaterId = ( await _userManager.GetUserAsync( User ) ).Id;
             if( ModelState.IsValid )
             {
-                Boolean task= await _animeService.CreateNewAnimeAsync( anime, AnimeIcon );
-                if( task )
+                try
                 {
+                    await _animeService.CreateNewAnimeAsync( anime, AnimeIcon );
                     return RedirectToAction( nameof( Details ), new { id = anime.Id } );
+                }
+                catch( InvalidUploadException ex )
+                {
+                    ModelState.AddModelError( "", ex.Message );
                 }
 
             }
@@ -179,9 +182,16 @@ namespace AnimeStreamerV2.Controllers
                 return NotFound();
             }
 
-            if( AnimeIcon != null )
+            if( AnimeIcon != null && ModelState.IsValid )
             {
-                await _animeService.AddIcon( viewModel.Anime, AnimeIcon );
+                try
+                {
+                    await _animeService.AddIcon( viewModel.Anime, AnimeIcon );
+                }
+                catch( InvalidUploadException ex )
+                {
+                    ModelState.AddModelError( "", ex.Message );
+                }
             }
 
             if( ModelState.IsValid )
@@ -195,7 +205,7 @@ namespace AnimeStreamerV2.Controllers
                         return NotFound();
                     }
 
-                    _animeService.UpdateAnimeAsync( viewModel, animeToUpdate, SelectedCategoryIds );
+                    await _animeService.UpdateAnimeAsync( viewModel, animeToUpdate, SelectedCategoryIds );
                 }
                 catch( DbUpdateConcurrencyException )
                 {
@@ -236,13 +246,13 @@ namespace AnimeStreamerV2.Controllers
         /// <returns>Redirects to the Index action after deletion.</returns>
         [Authorize( Roles = "Admin,ContentCreator" )]
         [HttpPost]
-        //[ValidateAntiForgeryToken]
+        [ValidateAntiForgeryToken]
         public async Task<IActionResult> Delete( int id, bool remove )
         {
             var anime = await _animeService.GetAnimeAsync(id );
             if( anime != null )
             {
-                _animeService.RemoveAnimeAsync( anime );
+                await _animeService.RemoveAnimeAsync( anime );
             }
 
             return RedirectToAction( nameof( Index ) );

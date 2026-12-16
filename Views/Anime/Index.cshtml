@@ -213,7 +213,7 @@
                 {
                     var userAnimes = Model.Where(anim => anim.CreaterId == userId).ToList();
 
-                    if (userAnimes.Count()>0)
+                    if (userAnimes.Count > 0 && userAnimes.Count < Model.Count())
                     {
                         @await Component.InvokeAsync("AnimeRow", new
                             {
@@ -225,9 +225,15 @@
                 }
 
             }
-            catch (Exception ex)
+            catch (Exception)
             {
             }
+            @await Component.InvokeAsync("AnimeRow", new
+                {
+                    AnimeList = Model.OrderBy(anime => anime.Name).ToList(),
+                    RowName = "All anime",
+                    BaseUrl = ViewData["baseUrl"]
+                })
         }
         break;
 }

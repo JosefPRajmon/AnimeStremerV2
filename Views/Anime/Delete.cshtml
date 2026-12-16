@@ -5,7 +5,6 @@
     ViewData["Title"] = "Delete Anime";
     Layout = "_Layout";
 }
-@Model AnimeModel
 
 <h1>Delete Anime</h1>
 
@@ -21,7 +20,7 @@
     <form asp-action="Delete" method="post">
         <input type="hidden" asp-for="Id" value="@Model.Id" name="id" />
         <input type="hidden" value="true" name="remove"/>
-        <input type="submit" value="Delete" asp-action="DeleteConfirmed" class="btn btn-danger" /> |
+        <input type="submit" value="Delete" class="btn btn-danger" /> |
         <a asp-action="Index" class="btn btn-secondary">Back to List</a>
     </form>
 </div>

@@ -1,0 +1,36 @@
+name: Build
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Docker image
+        run: docker build -t animeplayer .
+      - name: Test import, subtitles and conversion
+        run: bash .github/media-test.sh
+      # Hotový obraz si NAS jen stáhne, sám by ho kvůli málo paměti překládal desítky minut
+      - name: Publish Docker image
+        if: github.event_name == 'push'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE: ghcr.io/josefprajmon/animeplayer
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          version=$(grep -oP '(?<=<Version>)[^<]+' AnimePlayerV2.csproj)
+          for tag in latest "$version"; do
+            docker tag animeplayer "$IMAGE:$tag"
+            docker push "$IMAGE:$tag"
+          done

@@ -43,6 +43,10 @@ namespace AnimeStreamerV2.DbContextFile
         {
         }
 
+        protected AnimeDbContext( DbContextOptions options ) : base( options )
+        {
+        }
+
         /// <summary>
         /// Configures the model that was discovered by convention from the entity types exposed in <see cref="DbSet{TEntity}"/> properties on your derived context.
         /// </summary>

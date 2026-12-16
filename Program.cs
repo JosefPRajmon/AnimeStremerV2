@@ -1,21 +1,58 @@
 using AnimePlayerV2.Models;
+using AnimePlayerV2.Services;
 using AnimeStreamerV2.DbContextFile;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.FileProviders;
 using System.Security.Claims;
 using test.Models.AdminSystem;
-using test.Services;
 
-#region Application Setup
 var builder = WebApplication.CreateBuilder(args);
 
-// Konfigurace připojení k databázi
+// Konfigurace připojení k databázi (SqlServer pro vývoj ve Windows, Sqlite pro Docker a NAS)
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection") ?? throw new InvalidOperationException("Connection string 'DefaultConnection' not found.");
-builder.Services.AddDbContext<AnimeDbContext>( options =>
-    options.UseSqlServer( connectionString ) );
-#endregion
+bool useSqlite = string.Equals( builder.Configuration["Database:Provider"], "Sqlite", StringComparison.OrdinalIgnoreCase );
+if( useSqlite )
+{
+    builder.Services.AddDbContext<AnimeDbContext, SqliteAnimeDbContext>( options => options.UseSqlite( connectionString ) );
+}
+else
+{
+    builder.Services.AddDbContext<AnimeDbContext>( options => options.UseSqlServer( connectionString ) );
+}
 
-#region Identity Configuration
+builder.Services.AddSingleton<MediaStorage>();
+builder.Services.AddScoped<AnimeService>();
+builder.Services.AddScoped<EpisodeService>();
+builder.Services.AddScoped<LibraryService>();
+builder.Services.AddSingleton<MediaProcessor>();
+builder.Services.AddHostedService( services => services.GetRequiredService<MediaProcessor>() );
+builder.Services.AddSingleton<ArtworkService>();
+builder.Services.AddHostedService( services => services.GetRequiredService<ArtworkService>() );
+builder.Services.AddSingleton<LibraryWatcher>();
+builder.Services.AddHostedService( services => services.GetRequiredService<LibraryWatcher>() );
+
+// Klíče pro přihlašovací cookies musí přežít restart kontejneru
+string? keysPath = builder.Configuration["DataProtection:KeysPath"];
+if( !string.IsNullOrWhiteSpace( keysPath ) )
+{
+    builder.Services.AddDataProtection().SetApplicationName( "AnimePlayer" ).PersistKeysToFileSystem( new DirectoryInfo( keysPath ) );
+}
+
+// Za reverzní proxy (např. Synology) zapnout, jinak by šlo hlavičky podvrhnout
+bool behindProxy = builder.Configuration.GetValue<bool>( "ReverseProxy:Enabled" );
+if( behindProxy )
+{
+    builder.Services.Configure<ForwardedHeadersOptions>( options =>
+    {
+        options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+        options.KnownIPNetworks.Clear();
+        options.KnownProxies.Clear();
+    } );
+}
+
 // Konfigurace Identity
 builder.Services.Configure<IdentityOptions>( options =>
 {
@@ -52,120 +89,92 @@ builder.Services.ConfigureApplicationCookie( options =>
 builder.Services.AddDefaultIdentity<ApplicationUser>( options => options.SignIn.RequireConfirmedAccount = true )
     .AddRoles<IdentityRole>()
     .AddEntityFrameworkStores<AnimeDbContext>();
-#endregion
 
-#region Application Pipeline Configuration
 var app = builder.Build();
+
+if( behindProxy )
+{
+    app.UseForwardedHeaders();
+}
 
 // Configure the HTTP request pipeline.
 if( !app.Environment.IsDevelopment() )
 {
-    app.UseExceptionHandler( "/Home/Error" );
-    // The default HSTS value is 30 days. You may want to change this for production scenarios, see https://aka.ms/aspnetcore-hsts.
+    app.UseExceptionHandler( "/Identity/Error" );
     app.UseHsts();
 }
 
 app.UseHttpsRedirection();
-app.UseStaticFiles();
+
+var media = app.Services.GetRequiredService<MediaStorage>();
+
+// Nahraná videa a titulky se nikdy neposílají jako statické soubory, jen ikony
+var images = new StaticFileOptions
+{
+    FileProvider = new PhysicalFileProvider( media.RootPath ),
+    RequestPath = "/anime",
+    ContentTypeProvider = MediaStorage.ImageContentTypes
+};
+app.UseStaticFiles( images );
+app.UseWhen(
+    context => !context.Request.Path.StartsWithSegments( "/anime", out var rest ) || !rest.HasValue || !Path.HasExtension( rest.Value ),
+    branch => branch.UseStaticFiles() );
+
 app.UseRouting();
-#endregion
+app.UseAuthentication();
+app.UseAuthorization();
 
-#region Custom Endpoints
-app.MapGet( "/video", async ( HttpContext context, AnimeDbContext dbContext, IWebHostEnvironment env ) =>
+app.MapGet( "/video", async ( int id, AnimeDbContext dbContext ) =>
 {
-    int episodeId = int.Parse(context.Request.Query["id"].ToString());
-    string userId = context.User.FindFirstValue(ClaimTypes.NameIdentifier); // Předpokládá se, že uživatel je přihlášen
-
-    try
+    var episode = await dbContext.Episodes.FindAsync( id );
+    if( episode?.VideoPath == null )
     {
-        var episode = await dbContext.Episodes.FindAsync(int.Parse($"{episodeId}"));
-        if( episode == null )
-        {
-            return Results.NotFound( $"Episode with ID {episodeId} not found." );
-        }
-
-        string path = Path.Combine(env.WebRootPath, "anime", $"{episodeId}", $"{episode.VideoPath}{episode.VideoType}");
-        if( !System.IO.File.Exists( path ) )
-        {
-            return Results.NotFound( $"File {path} not found." );
-        }
-
-        var fileInfo = new FileInfo(path);
-        long fileLength = fileInfo.Length;
-        const int bufferSize = 1024 * 1024; // 1MB buffer
-
-        context.Response.Headers.Add( "Content-Type", $"video/{episode.VideoType}" );
-        context.Response.Headers.Add( "Content-Length", fileLength.ToString() );
-        context.Response.Headers.Add( "Accept-Ranges", "bytes" );
-
-        long start = 0;
-        long end = fileLength - 1;
-
-        if( context.Request.Headers.Range.Count > 0 )
-        {
-            var rangeHeader = context.Request.Headers.Range.ToString();
-            var range = rangeHeader.Replace("bytes=", "").Split('-');
-            start = long.Parse( range[0] );
-            end = range.Length > 1 && !string.IsNullOrEmpty( range[1] ) ? long.Parse( range[1] ) : fileLength - 1;
-
-            context.Response.StatusCode = 206;
-            context.Response.Headers.Add( "Content-Range", $"bytes {start}-{end}/{fileLength}" );
-        }
-
-
-        using var fileStream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize, FileOptions.Asynchronous);
-        fileStream.Seek( start, SeekOrigin.Begin );
-
-        await fileStream.CopyToAsync( context.Response.Body, bufferSize, context.RequestAborted );
-
-        return Results.Empty;
+        return Results.NotFound();
     }
-    catch( Exception ex )
-    {
-        return Results.Problem( $"An error occurred: {ex.Message}" );
-    }
-} );
 
-app.MapGet( "/allSsubtitles", async ( HttpContext context, AnimeDbContext dbContext ) =>
+    string converted = media.GetConvertedPath( id );
+    string path = File.Exists( converted ) ? converted : media.GetVideoPath( id, episode.VideoPath, episode.VideoType );
+    return File.Exists( path )
+        ? Results.File( path, MediaStorage.GetVideoContentType( path ), enableRangeProcessing: true )
+        : Results.NotFound();
+} ).RequireAuthorization();
+
+app.MapGet( "/allSsubtitles", async ( int id, AnimeDbContext dbContext ) =>
+    Results.Json( await dbContext.Subtitles
+        .Where( s => s.AnimeEpisodeModelId == id )
+        .Select( s => new { s.Id, s.Language, s.Version } )
+        .ToListAsync() ) ).RequireAuthorization();
+
+app.MapGet( "/subtitleState", ( int id, MediaProcessor processor ) =>
+    Results.Json( new { preparing = processor.PrepareSubtitles( id ), percent = processor.GetSubtitlePercent( id ) } ) ).RequireAuthorization();
+
+app.MapGet( "/subtitles", async ( int id, AnimeDbContext dbContext ) =>
 {
-    string id = context.Request.Query["id"].ToString();
-    var subtitles = await dbContext.Subtitles
-            .Where(s => s.AnimeEpisodeModelId == int.Parse(id))
-            .Select(s => new { s.Id, s.Language })
-            .ToListAsync();
+    var subtitle = await dbContext.Subtitles.FirstOrDefaultAsync( s => s.Id == id );
+    if( subtitle == null )
+    {
+        return Results.NotFound();
+    }
 
-    return Results.Json( subtitles );
-} );
+    string path = media.GetSubtitlePath( subtitle.AnimeEpisodeModelId, subtitle.Path );
+    return File.Exists( path ) ? Results.File( path, "text/plain" ) : Results.NotFound();
+} ).RequireAuthorization();
 
-app.MapGet( "/subtitles", async ( HttpContext context, AnimeDbContext dbContext, IWebHostEnvironment env ) =>
+// Písma přibalená ve videu, bez nich by se stylované titulky vykreslily náhradním písmem
+app.MapGet( "/subtitleFonts", async ( int id, AnimeDbContext dbContext ) =>
 {
-    string id = context.Request.Query["id"].ToString();
-    string lang = context.Request.Query["lang"].ToString();
+    var subtitle = await dbContext.Subtitles.FirstOrDefaultAsync( s => s.Id == id );
+    string directory = media.GetFontsPath( subtitle?.AnimeEpisodeModelId ?? 0 );
+    return Results.Json( subtitle == null || !Directory.Exists( directory )
+        ? []
+        : Directory.GetFiles( directory ).Select( f => $"/subtitleFont?episodeId={subtitle.AnimeEpisodeModelId}&name={Path.GetFileName( f )}" ).ToArray() );
+} ).RequireAuthorization();
 
-    try
-    {
-        var subtitle = await dbContext.Subtitles
-            .FirstOrDefaultAsync(s => s.Id == int.Parse(id));
-
-        if( subtitle == null )
-        {
-            return Results.NotFound( $"Subtitles for episode ID {id} and language {lang} not found." );
-        }
-
-        if( !System.IO.File.Exists( subtitle.Path ) )
-        {
-            return Results.NotFound( $"Subtitle file not found at path: {subtitle.Path}" );
-        }
-
-        context.Response.Headers.Add( "Content-Type", "text/plain" );
-        await context.Response.SendFileAsync( subtitle.Path );
-        return Results.Empty;
-    }
-    catch( Exception ex )
-    {
-        return Results.Problem( $"An error occurred: {ex.Message}" );
-    }
-} );
+app.MapGet( "/subtitleFont", ( int episodeId, string name ) =>
+{
+    string path = Path.Combine( media.GetFontsPath( episodeId ), MediaStorage.GetFileName( name ) );
+    return File.Exists( path ) ? Results.File( path, "application/octet-stream" ) : Results.NotFound();
+} ).RequireAuthorization();
 
 app.MapGet( "/saveProgress", async ( HttpContext context, AnimeDbContext dbContext ) =>
 {
@@ -211,46 +220,27 @@ app.MapGet( "/saveProgress", async ( HttpContext context, AnimeDbContext dbConte
         await dbContext.SaveChangesAsync();
         return Results.Ok( "Progress saved successfully" );
     }
-    catch( Exception ex )
+    catch( Exception )
     {
         // Log the exception
         return Results.Problem( "An error occurred while saving progress" );
     }
 } );
 
-#endregion
+app.MapControllerRoute(
+    name: "default",
+    pattern: "{controller=Anime}/{action=Index}/{id?}" );
+app.MapRazorPages();
 
-#region Role Initialization
 using( var scope = app.Services.CreateScope() )
 {
     var services = scope.ServiceProvider;
-    var roleManager = services.GetRequiredService<RoleManager<IdentityRole>>();
-    await DbInitializer.SeedRoles( roleManager );
-}
-#endregion
-
-#region Authentication and Authorization
-app.UseAuthentication();
-app.UseAuthorization();
-#endregion
-
-#region Routing Configuration
-app.UseEndpoints( endpoints =>
-{
-    endpoints.MapControllerRoute(
-        name: "default",
-        pattern: "{controller=Anime}/{action=Index}/{id?}" );
-    endpoints.MapRazorPages();
-} );
-#endregion
-
-#region Final Role Initialization and App Start
-using( var scope = app.Services.CreateScope() )
-{
-    var services = scope.ServiceProvider;
-    var roleManager = services.GetRequiredService<RoleManager<IdentityRole>>();
-    await RoleInitializer.InitializeAsync( roleManager );
+    if( useSqlite )
+    {
+        await services.GetRequiredService<AnimeDbContext>().Database.MigrateAsync();
+    }
+    await DbInitializer.SeedRoles( services.GetRequiredService<RoleManager<IdentityRole>>() );
+    await DbInitializer.SeedAdmin( services.GetRequiredService<UserManager<ApplicationUser>>(), app.Configuration, app.Logger );
 }
 
 app.Run();
-#endregion

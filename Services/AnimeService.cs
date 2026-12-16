@@ -8,12 +8,12 @@ namespace AnimePlayerV2.Services
     public class AnimeService
     {
         private readonly AnimeDbContext _context;
-        private readonly IWebHostEnvironment _environment;
+        private readonly MediaStorage _storage;
 
-        public AnimeService( AnimeDbContext context, IWebHostEnvironment environment )
+        public AnimeService( AnimeDbContext context, MediaStorage storage )
         {
             _context = context;
-            _environment = environment;
+            _storage = storage;
         }
         public async Task<List<AnimeModel>> GetAnimesFromUserAsync( string UserId = "null" )
         {
@@ -29,16 +29,17 @@ namespace AnimePlayerV2.Services
 
         public async Task<List<AnimeModel>> AddTimeSpendToEpisodesAsync( List<AnimeModel> animes, string userId )
         {
+            // Dva dotazy pro všechny série, samostatný dotaz na každý díl by stránku u velké knihovny výrazně zpomalil
+            List<int> ids = animes.Select( a => a.Id ).ToList();
+            ILookup<int, AnimeEpisodeModel> episodes = ( await _context.Episodes.AsNoTracking().Where( e => ids.Contains( e.AnimeId ) ).ToListAsync() ).ToLookup( e => e.AnimeId );
+            var progress = ( await _context.WatchProgresses.Where( wp => wp.UserId == userId ).Select( wp => new { wp.EpisodeId, wp.Timestamp } ).ToListAsync() )
+                .ToLookup( wp => wp.EpisodeId, wp => wp.Timestamp.TotalSeconds );
             foreach( AnimeModel anime in animes )
             {
-                anime.Episodes = _context.Episodes.Where( episode => episode.AnimeId == anime.Id ).ToList();
-                foreach( var episode in anime.Episodes )
+                anime.Episodes = episodes[anime.Id].ToList();
+                foreach( AnimeEpisodeModel episode in anime.Episodes )
                 {
-                    var progress = await _context.WatchProgresses
-    .Where(wp => wp.UserId == userId && wp.EpisodeId == episode.Id)
-    .Select(wp => wp.Timestamp.TotalSeconds)
-    .FirstOrDefaultAsync();
-                    episode.WatchProgress = progress;
+                    episode.WatchProgress = progress[episode.Id].FirstOrDefault();
                 }
             }
             return animes;
@@ -77,6 +78,7 @@ namespace AnimePlayerV2.Services
         }
         public async Task<Boolean> CreateNewAnimeAsync( AnimeModel anime, IFormFile AnimeIcon )
         {
+            MediaStorage.ValidateFileName( AnimeIcon.FileName, "image" );
             _context.Add( anime );
             await _context.SaveChangesAsync();
 
@@ -93,22 +95,24 @@ namespace AnimePlayerV2.Services
         /// <param name="AnimeIcon">The icon file to add.</param>
         public async Task AddIcon( AnimeModel anime, IFormFile AnimeIcon )
         {
-            var tempDirectory = Path.Combine(_environment.WebRootPath, "anime", $"{anime.Id}");
-            Directory.CreateDirectory( tempDirectory );
-            var filePath = Path.Combine(tempDirectory, AnimeIcon.FileName);
+            string fileName = MediaStorage.ValidateFileName( AnimeIcon.FileName, "image" );
+            var directory = Path.Combine(_storage.RootPath, $"{anime.Id}");
+            Directory.CreateDirectory( directory );
+            var filePath = Path.Combine(directory, fileName);
 
             using( var stream = new FileStream( filePath, FileMode.Create ) )
             {
                 await AnimeIcon.CopyToAsync( stream );
             }
-            anime.IconPath = Path.Combine( "anime", $"{anime.Id}", AnimeIcon.FileName );
+            anime.IconPath = $"anime/{anime.Id}/{Uri.EscapeDataString( fileName )}";
         }
-        public async void UpdateAnimeAsync( AnimeEditViewModel viewModel, AnimeModel? animeToUpdate, List<int> SelectedCategoryIds )
+        public async Task UpdateAnimeAsync( AnimeEditViewModel viewModel, AnimeModel animeToUpdate, List<int> SelectedCategoryIds )
         {
             // Update basic properties
             animeToUpdate.Name = viewModel.Anime.Name;
             animeToUpdate.Description = viewModel.Anime.Description;
             animeToUpdate.Rating = viewModel.Anime.Rating;
+            animeToUpdate.IconPath = viewModel.Anime.IconPath ?? animeToUpdate.IconPath;
 
             // Update categories
             animeToUpdate.Categories.Clear();
@@ -123,10 +127,13 @@ namespace AnimePlayerV2.Services
             _context.Update( animeToUpdate );
             await _context.SaveChangesAsync();
         }
-        public async void RemoveAnimeAsync( AnimeModel anime )
+        public async Task RemoveAnimeAsync( AnimeModel anime )
         {
+            List<AnimeEpisodeModel> episodes = await _context.Episodes.Where( e => e.AnimeId == anime.Id ).ToListAsync();
+            _context.Episodes.RemoveRange( episodes );
             _context.Animes.Remove( anime );
             await _context.SaveChangesAsync();
+            episodes.ForEach( e => _storage.DeleteGenerated( e.Id ) );
         }
     }
 }

@@ -22,10 +22,10 @@ namespace AnimeStreamerV2.Controllers
         /// <summary>
         /// Initializes a new instance of the <see cref="EpisodeController"/> class.
         /// </summary>
-        public EpisodeController( AnimeDbContext context, IWebHostEnvironment environment, UserManager<ApplicationUser> userManager )
+        public EpisodeController( AnimeDbContext context, EpisodeService episodeService, UserManager<ApplicationUser> userManager )
         {
             _userManager = userManager;
-            _episodeService = new EpisodeService( context, environment );
+            _episodeService = episodeService;
             _context = context;
         }
 
@@ -35,9 +35,7 @@ namespace AnimeStreamerV2.Controllers
         /// <param name="id">The ID of the anime.</param>
         public async Task<IActionResult> Index( int id )
         {
-
-            string userId = (await _userManager.GetUserAsync(User)).Id;
-            List<AnimeEpisodeModel> episodeModels =await _episodeService.GetEpisodesByIDAsync(id);
+            List<AnimeEpisodeModel> episodeModels = await _episodeService.GetEpisodesByAnimeIdAsync( id );
             return View( episodeModels );
         }
 
@@ -47,7 +45,7 @@ namespace AnimeStreamerV2.Controllers
         /// <param name="id">The ID of the anime.</param>
         public async Task<IActionResult> Create( int id )
         {
-            List<AnimeEpisodeModel> allepisode = await _episodeService.GetEpisodesByIDAsync(id);
+            List<AnimeEpisodeModel> allepisode = await _episodeService.GetEpisodesByAnimeIdAsync( id );
             int predictEpisode;
             int predictSeason;
             if( allepisode.Count > 0 )
@@ -117,17 +115,20 @@ namespace AnimeStreamerV2.Controllers
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> Edit( AnimeEpisodeModel episode, string nameAutoCreateString )
         {
-            AnimeEpisodeModel animeEpisodeModel = await _episodeService.GetEpisodeByIDAsync(episode.Id);
-            animeEpisodeModel = await _episodeService.AutoCreateNameAsync( nameAutoCreateString, animeEpisodeModel );
+            AnimeEpisodeModel? animeEpisodeModel = await _episodeService.GetEpisodeByIDAsync( episode.Id );
+            if( animeEpisodeModel == null )
+            {
+                return NotFound();
+            }
             animeEpisodeModel.Name = episode.Name;
             animeEpisodeModel.EpisodeNumber = episode.EpisodeNumber;
             animeEpisodeModel.Season = episode.Season;
-            episode = animeEpisodeModel;
+            episode = await _episodeService.AutoCreateNameAsync( nameAutoCreateString, animeEpisodeModel );
             if( ModelState.IsValid )
             {
                 try
                 {
-                    Exception exeption = await _episodeService.UpdateEpisodeAsync( episode );
+                    Exception? exeption = await _episodeService.UpdateEpisodeAsync( episode );
                     if( exeption != null )
                     {
                         throw exeption;
@@ -159,7 +160,7 @@ namespace AnimeStreamerV2.Controllers
         /// <param name="fileType">The type of file being uploaded (video or subtitle).</param>
         /// <param name="language">The language of the subtitle (optional).</param>
         [HttpPost]
-        public async Task<IActionResult> AddEditFile( IFormFile chunk, int chunkIndex, int totalChunks, int id, string fileType, string language = null )
+        public async Task<IActionResult> AddEditFile( IFormFile chunk, int chunkIndex, int totalChunks, int id, string fileType, string? language = null )
         {
             try
             {
@@ -168,7 +169,7 @@ namespace AnimeStreamerV2.Controllers
                     return BadRequest( "Žádný chunk nebyl přijat." );
                 }
 
-                var episode = _episodeService.GetEpisodeByIDAsync(id);
+                var episode = await _episodeService.GetEpisodeByIDAsync( id );
                 if( episode == null )
                 {
                     return NotFound( "Epizoda nebyla nalezena." );
@@ -178,9 +179,9 @@ namespace AnimeStreamerV2.Controllers
 
                 return Json( new { success = true, message = $"{fileType.ToUpperInvariant()} chunk {chunkIndex + 1}/{totalChunks} přijat" } );
             }
-            catch( Exception ex )
+            catch( InvalidUploadException ex )
             {
-                return StatusCode( 500, $"Interní chyba serveru: {ex.Message}" );
+                return BadRequest( ex.Message );
             }
         }
 
@@ -197,9 +198,36 @@ namespace AnimeStreamerV2.Controllers
             if( episode == null )
                 return NotFound( "Epizoda nebyla nalezena." );
 
-            string fileType= await _episodeService.SaveFileFromChunkAsync(request,episode, ( await _userManager.GetUserAsync( User ) ).Id );
-            return Json( new { success = true, message = $"{fileType.ToUpperInvariant()} úspěšně nahráno a spojeno" } );
+            try
+            {
+                string fileType = await _episodeService.SaveFileFromChunkAsync( request, episode, _userManager.GetUserId( User )! );
+                return Json( new { success = true, message = $"{fileType.ToUpperInvariant()} úspěšně nahráno a spojeno" } );
+            }
+            catch( InvalidUploadException ex )
+            {
+                return BadRequest( ex.Message );
+            }
         }
+
+        /// <summary>
+        /// Queues a conversion of the video to a format that every browser can play.
+        /// </summary>
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> Convert( int id, [FromServices] MediaProcessor processor )
+        {
+            if( await _episodeService.GetEpisodeByIDAsync( id ) == null )
+            {
+                return NotFound();
+            }
+            processor.QueueConversion( id );
+            return Json( processor.GetStatus( id ) );
+        }
+
+        /// <summary>
+        /// Returns the state of the conversion.
+        /// </summary>
+        public IActionResult ConvertStatus( int id, [FromServices] MediaProcessor processor ) => Json( processor.GetStatus( id ) );
 
         /// <summary>
         /// Displays the confirmation page for deleting an episode.
@@ -228,9 +256,10 @@ namespace AnimeStreamerV2.Controllers
             if( episode != null )
             {
                 await _episodeService.DeleteEpisodeAsync( episode );
+                return RedirectToAction( "Details", "Anime", new { id = episode.AnimeId } );
             }
 
-            return RedirectToAction( "Details", "Anime", new { id = episode.AnimeId } );
+            return NotFound();
         }
 
         /// <summary>
@@ -267,14 +296,14 @@ namespace AnimeStreamerV2.Controllers
         /// <summary>
         /// Gets or sets the language of the subtitle.
         /// </summary>
-        public string Language { get; set; } // Pro titulky
+        public string? Language { get; set; } // Pro titulky
         /// <summary>
         /// Gets or sets the ID of the subtitle.
         /// </summary>
-        public string SubId { get; set; }
+        public string? SubId { get; set; }
         /// <summary>
         /// Gets or sets the version of the subtitle.
         /// </summary>
-        public string Version { get; set; }
+        public string? Version { get; set; }
     }
 }

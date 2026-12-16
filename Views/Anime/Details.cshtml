@@ -24,7 +24,7 @@
             {
                 <video autoplay src="@(ViewData["baseUrl"])video?id=@(trayler.First().Id)" id="trailerVideo" />
             }
-            else
+            else if (Model.IconPath != null)
             {
                 <img src="@(ViewData["baseUrl"])@(Model.IconPath)" style="height:100%;display: block; margin-left: auto; margin-right: auto;" alt="Anime Icon" />
 
@@ -69,21 +69,48 @@
             {
                 <h3>Season @i</h3>
                 <div class="episode-list">
-                    @foreach (var episode in Model.Episodes.Where(e => e.Season == i & e.Trailer==false))
+                    @foreach (var episode in Model.Episodes.Where(e => e.Season == i & e.Trailer==false).OrderBy(e => e.EpisodeNumber))
                     {
                         if (user!=null)
                         {
-                            <div id="@(episode.Id)" class="episode-item" onclick="loadVideo(@(episode.Id),@(episode.WatchProgress))">
-                                <img src="@(ViewData["baseUrl"])@episode.EpisodeIcon" style="height:30vh;display: block; margin-left: auto; margin-right: auto;" alt="Anime Icon" /><br />
-                                <p class="episode-name">@episode.Name  (@episode.Season : @episode.EpisodeNumber)</p>
+                            <div class="episode-card">
+                                <div id="@(episode.Id)" class="episode-item" onclick="loadVideo(@(episode.Id),@(episode.WatchProgress))">
+                                    @if (episode.EpisodeIcon != null)
+                                    {
+                                        <img src="@(ViewData["baseUrl"])@episode.EpisodeIcon" class="episode-image" loading="lazy" alt="" />
+                                    }
+                                    else
+                                    {
+                                        <div class="episode-image episode-placeholder">@episode.EpisodeNumber</div>
+                                    }
+                                    <p class="episode-name" title="@episode.Name">@AnimePlayerV2.Services.LibraryService.GetDisplayName(episode)  (@episode.Season : @episode.EpisodeNumber)</p>
+                                </div>
+                                @if (User.IsInRole("Admin") || User.IsInRole("ContentCreator") || User.IsInRole("SubtitleCreator"))
+                                {
+                                    <div class="episode-actions">
+                                        <a href="@(ViewData["baseUrl"])Episode/Edit/@(episode.Id)">Edit</a>
+                                        @if (episode.VideoPath != null)
+                                        {
+                                            <button type="button" class="btn btn-link btn-sm" onclick="convertEpisode(@(episode.Id), this)">Nefunguje? Zkusit převést</button>
+                                        }
+                                    </div>
+                                }
                             </div>
-                            <a href="@(ViewData["baseUrl"])Episode/Edit/@(episode.Id)">Edit  (@episode.Season : @episode.EpisodeNumber)</a>
                         }
                         else
                         {
-                            <div id="@(episode.Id)" class="episode-item" onclick="window.location.href = `@(ViewData["baseUrl"])Identity/Account/Login?ReturnUrl=%2FAnime%2FDetails%2F@(Model.Id)#@(episode.Id)`">
-                                <img src="@(ViewData["baseUrl"])@episode.EpisodeIcon" style="height:30vh;display: block; margin-left: auto; margin-right: auto;" alt="Anime Icon" /><br />
-                                <p class="episode-name">@episode.Name  (@episode.Season : @episode.EpisodeNumber)</p>
+                            <div class="episode-card">
+                                <div id="@(episode.Id)" class="episode-item" onclick="window.location.href = `@(ViewData["baseUrl"])Identity/Account/Login?ReturnUrl=%2FAnime%2FDetails%2F@(Model.Id)#@(episode.Id)`">
+                                    @if (episode.EpisodeIcon != null)
+                                    {
+                                        <img src="@(ViewData["baseUrl"])@episode.EpisodeIcon" class="episode-image" loading="lazy" alt="" />
+                                    }
+                                    else
+                                    {
+                                        <div class="episode-image episode-placeholder">@episode.EpisodeNumber</div>
+                                    }
+                                    <p class="episode-name" title="@episode.Name">@AnimePlayerV2.Services.LibraryService.GetDisplayName(episode)  (@episode.Season : @episode.EpisodeNumber)</p>
+                                </div>
                             </div>
                         }
 
@@ -94,6 +121,7 @@
     </div>
 </div>
 
+@Html.AntiForgeryToken()
 <div>
     @if (User.IsInRole("Admin")||User.IsInRole("ContentCreator"))
     {
@@ -105,8 +133,31 @@
 @section Scripts {
     @await Html.PartialAsync("Components/VideoPlayer/JsScripts")
     <script>
+        async function convertEpisode(id, button) {
+            button.disabled = true;
+            const labels = { waiting: "Čeká ve frontě…", done: "Převedeno, zkuste přehrát" };
+            try {
+                const token = document.querySelector('input[name="__RequestVerificationToken"]').value;
+                let response = await fetch(`/Episode/Convert/${id}`, { method: "POST", headers: { "RequestVerificationToken": token } });
+                while (true) {
+                    if (!response.ok) throw new Error("Převod se nepodařilo spustit.");
+                    const status = await response.json();
+                    button.textContent = status.state === "running" ? `Převádím ${status.percent} %`
+                        : status.state === "failed" ? status.message : labels[status.state];
+                    if (status.state === "done" || status.state === "failed" || status.state === "none") break;
+                    await new Promise(resolve => setTimeout(resolve, 2000));
+                    response = await fetch(`/Episode/ConvertStatus/${id}`);
+                }
+            } catch (error) {
+                button.textContent = error.message;
+            }
+            button.disabled = false;
+        }
+    </script>
+    <script>
         document.addEventListener('DOMContentLoaded', function () {
             const trailerVideo = document.getElementById('trailerVideo');
+            if (!trailerVideo) return;
             const videoContainer = document.querySelector('.video-players-container');
             let isVideoVisible = true;
 

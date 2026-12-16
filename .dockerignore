@@ -1,0 +1,12 @@
+.git
+.github
+.vs
+.env
+**/bin
+**/obj
+data
+media
+wwwroot/anime
+wwwroot/temp
+*.db*
+/library
