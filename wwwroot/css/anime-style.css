@@ -140,6 +140,46 @@ body{
     margin-bottom: 8px;
 }
 
+.episode-thumb {
+    position: relative;
+    margin-bottom: 8px;
+}
+
+.episode-thumb .episode-image {
+    margin-bottom: 0;
+}
+
+.episode-progress {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 5px;
+    background: rgba(0, 0, 0, 0.35);
+    border-radius: 0 0 6px 6px;
+    overflow: hidden;
+}
+
+.episode-progress > div {
+    height: 100%;
+    background: #ff1493;
+}
+
+.episode-status:empty {
+    display: none;
+}
+
+.episode-status {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    padding: 2px 8px;
+    border-radius: 10px;
+    background: rgba(0, 0, 0, 0.6);
+    color: white;
+    font-size: 0.8rem;
+}
+
 .episode-placeholder {
     display: flex;
     align-items: center;

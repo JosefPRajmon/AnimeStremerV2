@@ -77,8 +77,28 @@
             }
         }, 10000); 
     }
+    // Proužek pod obrázkem dílu, aby byl postup vidět i bez obnovení stránky
+    function showEpisodeProgress(episodeId, time, duration) {
+        const item = document.getElementById(String(episodeId));
+        if (!item || !item.classList.contains('episode-item') || !(duration > 0)) return;
+        const percent = Math.min(100, time / duration * 100);
+        const finished = percent >= 90;
+        const bar = item.querySelector('.episode-progress');
+        if (bar) {
+            bar.style.display = percent > 0 ? "" : "none";
+            bar.firstElementChild.style.width = `${percent}%`;
+        }
+        const status = item.querySelector('.episode-status');
+        if (status) status.textContent = finished ? "✓ Zhlédnuto" : percent > 0 ? "Rozkoukáno" : "";
+        item.dataset.duration = duration;
+        item.setAttribute('onclick', `loadVideo(${episodeId},${finished ? 0 : Math.floor(time)})`);
+    }
+
     function UpdateWatchProgress() {
-        fetch(`/saveProgress?id=${videoID}&timeSpan=${video.currentTime}`)
+        if (!videoID || !(video.currentTime > 0)) return;
+        const duration = isFinite(video.duration) ? video.duration : "";
+        showEpisodeProgress(videoID, video.currentTime, duration);
+        fetch(`/saveProgress?id=${videoID}&timeSpan=${video.currentTime}&duration=${duration}`)
             .then(response => response.json())
             .then(data => {
             })
@@ -95,6 +115,7 @@
         } else {
             video.pause();
             saveProgres = false;
+            UpdateWatchProgress();
             playPauseBtn.innerHTML = '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
         }
     }
@@ -217,6 +238,7 @@
     // Na konci dílu odpočítáme 10 s a pustíme další
     video.addEventListener('ended', () => {
         saveProgres = false;
+        UpdateWatchProgress();
         playPauseBtn.innerHTML = '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
         if (!nextEpisodeItem()) return;
         let seconds = 10;
@@ -235,6 +257,7 @@
 
         function loadVideo(epID,time = "") {
         stopNextEpisodeCountdown();
+        if (videoID && videoContainer.style.display !== "none") UpdateWatchProgress();
         video.src = `${ window.location.origin }/video?id=${epID}`;
             videoContainer.style.display = "block";
             videoID = epID;
@@ -382,6 +405,10 @@
         }
     }
     function closeVideo() {
+        // Uložit, kde jsme skončili, a zastavit ukládání, jinak by se po vynulování času uložila nula
+        UpdateWatchProgress();
+        saveProgres = false;
+        clearInterval(intervalId);
         videoContainer.style.display = "none";
         clearTimeout(subtitleTimer);
         stopNextEpisodeCountdown();

@@ -73,16 +73,27 @@
                     {
                         if (user!=null)
                         {
+                            double watched = episode.WatchProgress ?? 0;
+                            double percent = episode.Duration > 0 ? Math.Min( 100, watched / episode.Duration.Value * 100 ) : 0;
+                            // Zhlédnutý díl se pustí od začátku
+                            bool finished = percent >= 90;
+                            string startAt = ( finished ? 0 : watched ).ToString( "0.##", System.Globalization.CultureInfo.InvariantCulture );
                             <div class="episode-card">
-                                <div id="@(episode.Id)" class="episode-item" onclick="loadVideo(@(episode.Id),@(episode.WatchProgress))">
-                                    @if (episode.EpisodeIcon != null)
-                                    {
-                                        <img src="@(ViewData["baseUrl"])@episode.EpisodeIcon" class="episode-image" loading="lazy" alt="" />
-                                    }
-                                    else
-                                    {
-                                        <div class="episode-image episode-placeholder">@episode.EpisodeNumber</div>
-                                    }
+                                <div id="@(episode.Id)" class="episode-item" onclick="loadVideo(@(episode.Id),@startAt)" data-duration="@(episode.Duration?.ToString( System.Globalization.CultureInfo.InvariantCulture ))">
+                                    <div class="episode-thumb">
+                                        @if (episode.EpisodeIcon != null)
+                                        {
+                                            <img src="@(ViewData["baseUrl"])@episode.EpisodeIcon" class="episode-image" loading="lazy" alt="" />
+                                        }
+                                        else
+                                        {
+                                            <div class="episode-image episode-placeholder">@episode.EpisodeNumber</div>
+                                        }
+                                        <span class="episode-status">@(finished ? "✓ Zhlédnuto" : watched > 0 ? "Rozkoukáno" : "")</span>
+                                        <div class="episode-progress" style="@(percent > 0 ? "" : "display:none")">
+                                            <div style="width:@(percent.ToString( "0.#", System.Globalization.CultureInfo.InvariantCulture ))%"></div>
+                                        </div>
+                                    </div>
                                     <p class="episode-name" title="@episode.Name">@AnimePlayerV2.Services.LibraryService.GetDisplayName(episode)  (@episode.Season : @episode.EpisodeNumber)</p>
                                 </div>
                                 @if (User.IsInRole("Admin") || User.IsInRole("ContentCreator") || User.IsInRole("SubtitleCreator"))

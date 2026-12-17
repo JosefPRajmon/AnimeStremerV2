@@ -17,7 +17,7 @@ namespace test.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "8.0.8")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
@@ -34,7 +34,7 @@ namespace test.Migrations
 
                     b.HasIndex("CategoriesId");
 
-                    b.ToTable("AnimeModelCategory", (string)null);
+                    b.ToTable("AnimeModelCategory");
                 });
 
             modelBuilder.Entity("AnimePlayerV2.Models.Category", b =>
@@ -54,7 +54,7 @@ namespace test.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("Categories", (string)null);
+                    b.ToTable("Categories");
                 });
 
             modelBuilder.Entity("AnimePlayerV2.Models.WatchProgress", b =>
@@ -84,7 +84,7 @@ namespace test.Migrations
 
                     b.HasIndex("UserId1");
 
-                    b.ToTable("WatchProgresses", (string)null);
+                    b.ToTable("WatchProgresses");
                 });
 
             modelBuilder.Entity("AnimeStreamerV2.Models.AnimeEpisodeModel", b =>
@@ -103,6 +103,9 @@ namespace test.Migrations
 
                     b.Property<string>("Description")
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<double?>("Duration")
+                        .HasColumnType("float");
 
                     b.Property<string>("EpisodeIcon")
                         .HasColumnType("nvarchar(max)");
@@ -139,7 +142,7 @@ namespace test.Migrations
 
                     b.HasIndex("AnimeModelId");
 
-                    b.ToTable("Episodes", (string)null);
+                    b.ToTable("Episodes");
                 });
 
             modelBuilder.Entity("AnimeStreamerV2.Models.AnimeModel", b =>
@@ -172,7 +175,7 @@ namespace test.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("Animes", (string)null);
+                    b.ToTable("Animes");
                 });
 
             modelBuilder.Entity("AnimeStreamerV2.Models.SubtitleModel", b =>
@@ -206,7 +209,7 @@ namespace test.Migrations
 
                     b.HasIndex("AnimeEpisodeModelId");
 
-                    b.ToTable("Subtitles", (string)null);
+                    b.ToTable("Subtitles");
                 });
 
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRole", b =>
@@ -444,7 +447,7 @@ namespace test.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("Subscriptions", (string)null);
+                    b.ToTable("Subscriptions");
                 });
 
             modelBuilder.Entity("test.Models.AdminSystem.User", b =>
@@ -484,7 +487,7 @@ namespace test.Migrations
 
                     b.HasIndex("UserId");
 
-                    b.ToTable("User", (string)null);
+                    b.ToTable("User");
                 });
 
             modelBuilder.Entity("AnimeModelCategory", b =>
