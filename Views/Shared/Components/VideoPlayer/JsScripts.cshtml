@@ -18,6 +18,10 @@
     var videoSubLanguage = "cs-cz";
     var sourceSub = "";
 
+    let intervalId;
+    let nextEpisodeTimer;
+    const episodeTitle = document.getElementById('episode-title');
+    const nextEpisodeBtn = document.getElementById('next-episode-btn');
     let hideControlsTimeout;
     let selectedSubtitle = null;
     let subtitleChosen = false;
@@ -41,6 +45,7 @@
     // Funkce pro zobrazení/skrytí ovládacích prvků
     function showControls() {
         controls.style.opacity = '1';
+        episodeTitle.style.opacity = '1';
         clearTimeout(hideControlsTimeout);
         hideControlsTimeout = setTimeout(hideControls, 3000);
         document.body.style.cursor = 'default';
@@ -49,6 +54,7 @@
     function hideControls() {
         if (!video.paused) {
             controls.style.opacity = '0';
+            episodeTitle.style.opacity = '0';
             document.body.style.cursor = 'none';
         }
     }
@@ -62,6 +68,7 @@
         }
     });
     function startUpdating() {
+        clearInterval(intervalId);
         intervalId = setInterval(() => {
             if (saveProgres) {
                 UpdateWatchProgress();
@@ -174,12 +181,73 @@
     const closeButton = document.getElementById('close-video');
 
     
+    // Díly v pořadí, v jakém jsou na stránce (série, pak číslo dílu)
+    function episodeItems() {
+        return [...document.querySelectorAll('.episode-list .episode-item[onclick^="loadVideo"]')];
+    }
+
+    function nextEpisodeItem() {
+        const items = episodeItems();
+        const index = items.findIndex(item => item.id == videoID);
+        return index >= 0 ? items[index + 1] : undefined;
+    }
+
+    // Obálka nebo trailer seriálu leží nad přehrávačem, při přehrávání dílu je schováme
+    function setTrailerVisible(visible) {
+        const trailerPlayer = document.getElementById('trailerPlayer');
+        const trailerVideo = document.getElementById('trailerVideo');
+        if (trailerPlayer) trailerPlayer.style.display = visible ? "" : "none";
+        if (trailerVideo && !visible) trailerVideo.pause();
+    }
+
+    function playNextEpisode() {
+        const next = nextEpisodeItem();
+        if (!next) return;
+        next.click();
+        if (video.paused) togglePlayPause();
+    }
+
+    function stopNextEpisodeCountdown() {
+        clearInterval(nextEpisodeTimer);
+        nextEpisodeBtn.textContent = "Další díl ⏭";
+    }
+
+    nextEpisodeBtn.addEventListener('click', playNextEpisode);
+
+    // Na konci dílu odpočítáme 10 s a pustíme další
+    video.addEventListener('ended', () => {
+        saveProgres = false;
+        playPauseBtn.innerHTML = '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
+        if (!nextEpisodeItem()) return;
+        let seconds = 10;
+        showControls();
+        nextEpisodeBtn.textContent = `Další díl za ${seconds} s ⏭`;
+        nextEpisodeTimer = setInterval(() => {
+            seconds--;
+            if (seconds <= 0) {
+                stopNextEpisodeCountdown();
+                playNextEpisode();
+            } else {
+                nextEpisodeBtn.textContent = `Další díl za ${seconds} s ⏭`;
+            }
+        }, 1000);
+    });
+
         function loadVideo(epID,time = "") {
+        stopNextEpisodeCountdown();
         video.src = `${ window.location.origin }/video?id=${epID}`;
             videoContainer.style.display = "block";
             videoID = epID;
+            setTrailerVisible(false);
 
-            if (videoContainer.requestFullscreen) {
+            const item = episodeItems().find(item => item.id == epID);
+            episodeTitle.textContent = item?.querySelector('.episode-name')?.textContent.trim() ?? "";
+            nextEpisodeBtn.style.display = nextEpisodeItem() ? "" : "none";
+            playPauseBtn.innerHTML = '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
+
+            if (document.fullscreenElement || document.webkitFullscreenElement) {
+                // Už jsme v celé obrazovce, třeba při přechodu na další díl
+            } else if (videoContainer.requestFullscreen) {
                 videoContainer.requestFullscreen();
             } else if (videoContainer.mozRequestFullScreen) {
                 videoContainer.mozRequestFullScreen();
@@ -316,6 +384,8 @@
     function closeVideo() {
         videoContainer.style.display = "none";
         clearTimeout(subtitleTimer);
+        stopNextEpisodeCountdown();
+        setTrailerVisible(true);
         video.pause();
         video.currentTime = 0;
     }

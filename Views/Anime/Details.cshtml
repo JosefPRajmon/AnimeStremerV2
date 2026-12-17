@@ -166,6 +166,8 @@
                 const windowHeight = window.innerHeight;
 
                 // Video je považováno za viditelné, pokud je alespoň 50% jeho výšky v viewport
+                // Během přehrávání dílu je trailer schovaný a nemá se pouštět
+                if (document.getElementById('trailerPlayer').style.display === "none") return;
                 const isVisible = containerRect.top < windowHeight / 2 && containerRect.bottom >= windowHeight / 2;
 
                 if (isVisible && !isVideoVisible) {
