@@ -76,6 +76,34 @@
     transition: opacity 0.3s;
 }
 
+.episode-title {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    padding: 12px 20px 30px;
+    background: linear-gradient(rgba(0,0,0,0.7), rgba(0,0,0,0));
+    color: white;
+    font-size: 1.3rem;
+    text-align: left;
+    pointer-events: none;
+    transition: opacity 0.3s;
+}
+
+.next-episode-button {
+    background: rgba(255,255,255,0.15);
+    border: 1px solid rgba(255,255,255,0.6);
+    border-radius: 4px;
+    color: white;
+    padding: 4px 12px;
+    margin-right: 10px;
+    cursor: pointer;
+}
+
+.next-episode-button:hover {
+    background: rgba(255,255,255,0.3);
+}
+
 .controls-row {
     display: flex;
     justify-content: space-between;
