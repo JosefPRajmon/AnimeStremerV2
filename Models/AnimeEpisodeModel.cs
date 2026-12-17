@@ -91,6 +91,11 @@ namespace AnimeStreamerV2.Models
         /// Gets or sets the watching progress of the episode, represented as a percentage.
         /// </summary>
         public double? WatchProgress { get; set; }
+
+        /// <summary>
+        /// Délka videa v sekundách, přehrávač ji pošle při ukládání postupu.
+        /// </summary>
+        public double? Duration { get; set; }
         #endregion
     }
 }

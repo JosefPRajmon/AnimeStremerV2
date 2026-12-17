@@ -217,6 +217,17 @@ app.MapGet( "/saveProgress", async ( HttpContext context, AnimeDbContext dbConte
             progress.Timestamp = timestamp;
         }
 
+        // Délka dílu je pro všechny stejná, uložíme ji k dílu kvůli proužku v seznamu dílů
+        if( double.TryParse( context.Request.Query["duration"], System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out double duration )
+            && duration > 0 && double.IsFinite( duration ) )
+        {
+            var episode = await dbContext.Episodes.FirstOrDefaultAsync( e => e.Id == episodeId );
+            if( episode != null && ( episode.Duration == null || Math.Abs( episode.Duration.Value - duration ) > 1 ) )
+            {
+                episode.Duration = duration;
+            }
+        }
+
         await dbContext.SaveChangesAsync();
         return Results.Ok( "Progress saved successfully" );
     }

@@ -93,6 +93,9 @@ namespace AnimePlayerV2.Migrations.Sqlite
                     b.Property<string>("Description")
                         .HasColumnType("TEXT");
 
+                    b.Property<double?>("Duration")
+                        .HasColumnType("REAL");
+
                     b.Property<string>("EpisodeIcon")
                         .HasColumnType("TEXT");
 
